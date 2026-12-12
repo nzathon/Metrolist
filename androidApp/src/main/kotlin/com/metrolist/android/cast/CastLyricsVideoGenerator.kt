@@ -90,7 +90,8 @@ internal object CastLyricsVideoGenerator {
                         } ?: return@withContext null
                     }
 
-                currentCoroutineContext().ensureActive()
+                val callerContext = currentCoroutineContext()
+                callerContext.ensureActive()
                 artwork = fetchArtworkBitmap(song.previewThumbnailUrl, httpClient)
                 outputFile = createCastTemporaryFile(workDirectory, "video/mp4")
 
@@ -103,7 +104,7 @@ internal object CastLyricsVideoGenerator {
                         offsetMs = offsetMs,
                         artwork = artwork,
                     ) {
-                        currentCoroutineContext().ensureActive()
+                        callerContext.ensureActive()
                     }
                 if (!success || !outputFile.isFile || outputFile.length() <= 0L) {
                     deleteCastTemporaryFile(outputFile)
@@ -245,8 +246,8 @@ internal object CastLyricsVideoGenerator {
                 }
             if (durationUs <= 0L) return false
 
-            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            val muxerAudioTrack = muxer.addTrack(selectedAudioFormat)
+            val activeMuxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { muxer = it }
+            val muxerAudioTrack = activeMuxer.addTrack(selectedAudioFormat)
             var muxerVideoTrack = -1
 
             val videoFormat =
@@ -257,11 +258,11 @@ internal object CastLyricsVideoGenerator {
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_INTERVAL_SEC)
                 }
 
-            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            encoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            inputSurface = encoder.createInputSurface()
-            egl = EglTextureRenderer(inputSurface)
-            encoder.start()
+            val activeEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).also { encoder = it }
+            activeEncoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val activeInputSurface = activeEncoder.createInputSurface().also { inputSurface = it }
+            val activeEgl = EglTextureRenderer(activeInputSurface).also { egl = it }
+            activeEncoder.start()
 
             val videoBufferInfo = MediaCodec.BufferInfo()
             val audioBuffer = ByteBuffer.allocateDirect(256 * 1024)
@@ -294,30 +295,32 @@ internal object CastLyricsVideoGenerator {
                         }
                     audioBuffer.position(0)
                     audioBuffer.limit(sampleSize)
-                    muxer.writeSampleData(muxerAudioTrack, audioBuffer, audioBufferInfo)
+                    activeMuxer.writeSampleData(muxerAudioTrack, audioBuffer, audioBufferInfo)
                     extractor.advance()
                 }
             }
 
             fun drainVideo(endOfStream: Boolean) {
                 if (endOfStream) {
-                    encoder.signalEndOfInputStream()
+                    activeEncoder.signalEndOfInputStream()
                 }
+                var eosWaitAttempts = 0
                 while (true) {
-                    val status = encoder.dequeueOutputBuffer(videoBufferInfo, DRAIN_TIMEOUT_US)
+                    val status = activeEncoder.dequeueOutputBuffer(videoBufferInfo, DRAIN_TIMEOUT_US)
                     when {
                         status == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                            if (!endOfStream) break
+                            if (!endOfStream || ++eosWaitAttempts > 500) break
                         }
                         status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             if (!muxerStarted) {
-                                muxerVideoTrack = muxer.addTrack(encoder.outputFormat)
-                                muxer.start()
+                                muxerVideoTrack = activeMuxer.addTrack(activeEncoder.outputFormat)
+                                activeMuxer.start()
                                 muxerStarted = true
                             }
                         }
                         status >= 0 -> {
-                            val encoded = encoder.getOutputBuffer(status)
+                            eosWaitAttempts = 0
+                            val encoded = activeEncoder.getOutputBuffer(status)
                             if (encoded != null) {
                                 if ((videoBufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                                     videoBufferInfo.size = 0
@@ -325,10 +328,10 @@ internal object CastLyricsVideoGenerator {
                                 if (videoBufferInfo.size > 0 && muxerStarted) {
                                     encoded.position(videoBufferInfo.offset)
                                     encoded.limit(videoBufferInfo.offset + videoBufferInfo.size)
-                                    muxer.writeSampleData(muxerVideoTrack, encoded, videoBufferInfo)
+                                    activeMuxer.writeSampleData(muxerVideoTrack, encoded, videoBufferInfo)
                                 }
                             }
-                            encoder.releaseOutputBuffer(status, false)
+                            activeEncoder.releaseOutputBuffer(status, false)
                             if ((videoBufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                                 break
                             }
@@ -352,7 +355,7 @@ internal object CastLyricsVideoGenerator {
                     renderer.draw(canvas, lyricPosMs, playbackMs, durationUs / 1_000L)
                     lastVisualKey = visualKey
                 }
-                egl.drawFrame(frameBitmap, uploadTexture = needsUpload, presentationTimeNs = ptsUs * 1_000L)
+                activeEgl.drawFrame(frameBitmap, uploadTexture = needsUpload, presentationTimeNs = ptsUs * 1_000L)
                 ptsUs += FRAME_STEP_US
             }
 
