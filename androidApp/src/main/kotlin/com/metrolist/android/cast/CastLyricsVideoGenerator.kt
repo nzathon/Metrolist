@@ -138,10 +138,7 @@ internal object CastLyricsVideoGenerator {
                     tempFile.delete()
                     return null
                 }
-                val body = res.body ?: run {
-                    tempFile.delete()
-                    return null
-                }
+                val body = res.body
                 val contentLength = body.contentLength()
                 if (contentLength > MAX_AUDIO_BYTES) {
                     tempFile.delete()
@@ -187,7 +184,7 @@ internal object CastLyricsVideoGenerator {
             val req = Request.Builder().url(url).get().build()
             httpClient.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@runCatching null
-                val bytes = res.body?.bytes() ?: return@runCatching null
+                val bytes = res.body.bytes()
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 val maxDim = maxOf(bounds.outWidth, bounds.outHeight)

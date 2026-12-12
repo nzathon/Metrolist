@@ -90,7 +90,7 @@ private val localAudioTypes =
 internal fun castFileExtension(contentType: String): String = castFileExtensions[contentType.lowercase()].orEmpty()
 
 /** A readable file on disk behind this resource; content and legacy-audio URIs need a platform resolver and return null. */
-internal fun PlaybackResource.castLocalFile(): File? {
+fun PlaybackResource.castLocalFile(): File? {
     val file =
         when {
             url.startsWith("file:", ignoreCase = true) -> {
