@@ -63,6 +63,7 @@ import com.metrolist.android.App
 import com.metrolist.android.MainActivity
 import com.metrolist.android.R
 import com.metrolist.android.cast.AndroidMdnsCastDiscovery
+import com.metrolist.android.cast.CastLyricsVideoGenerator
 import com.metrolist.android.constants.MediaSessionConstants
 import com.metrolist.android.data.PlayHistoryRepository
 import com.metrolist.android.deviceconnect.AndroidDeviceConnect
@@ -79,10 +80,12 @@ import com.metrolist.android.widget.WidgetControls
 import com.metrolist.android.widget.sampleWidgetProgress
 import com.metrolist.android.widget.shouldSampleWidgetProgress
 import com.metrolist.android.widget.widgetScreenInteractive
+import com.metrolist.innertubex.extraction.AudioQuality
 import com.metrolist.innertubex.extraction.TokenProvider
 import com.metrolist.innertubex.extraction.strategy.PlaybackClientCatalog
 import com.metrolist.shared.BuildConfig
 import com.metrolist.shared.api.PlaylistPage
+import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.api.musicvideo.MusicVideoResolver
 import com.metrolist.shared.cast.CAST_TEMPORARY_FILE_PROFILE
 import com.metrolist.shared.cast.CastConnectionStatus
@@ -127,6 +130,7 @@ import com.metrolist.shared.playback.PauseOnMuteController
 import com.metrolist.shared.playback.PlaybackErrorContext
 import com.metrolist.shared.playback.PlaybackFailure
 import com.metrolist.shared.playback.PlaybackFailureCategory
+import com.metrolist.shared.network.sharedOkHttpClient
 import com.metrolist.shared.playback.PlaybackFailureClassifier
 import com.metrolist.shared.playback.PlaybackNetworkRecovery
 import com.metrolist.shared.playback.PlaybackRecoveryAction
@@ -144,6 +148,7 @@ import com.metrolist.shared.playback.isMediaTransportFailure
 import com.metrolist.shared.playback.observePlaybackCheckpoints
 import com.metrolist.shared.playback.shouldSkipAfterPlaybackFailure
 import com.metrolist.shared.playback.sponsorblock.observeSponsorBlockSkipping
+import com.metrolist.shared.repository.LyricsRepository
 import com.metrolist.shared.scrobble.ScrobbleManager
 import com.metrolist.shared.scrobble.ScrobbleSessions
 import com.metrolist.shared.settings.AutomotiveSongPlaybackMode
@@ -369,6 +374,7 @@ class MusicService :
     private val audioCacheManager: AudioCacheManager by inject()
     private val musicVideoResolver: MusicVideoResolver by inject()
     private val database: MusicDatabase by inject()
+    private val lyricsRepository: LyricsRepository by inject()
     private val widgetManager: MetrolistWidgetManager by inject()
 
     lateinit var player: AndroidPlaybackPlayer
@@ -376,6 +382,7 @@ class MusicService :
     lateinit var castManager: JvmCastManager
         private set
     private val castSelectionGeneration = AtomicLong(0L)
+    @Volatile private var castVideoRejectedDeviceId: String? = null
     private var castWakeLock: PowerManager.WakeLock? = null
     private var castWifiLock: WifiManager.WifiLock? = null
     var media3Player: Player? = null
@@ -1169,7 +1176,8 @@ class MusicService :
                     player.currentSong.value?.id,
                 ) && player.currentPlaybackInstanceId == playbackInstanceId
         serviceScope.launch {
-            val resource = castStream(song, device.protocol)
+            val allowLyricsVideo = device.id != castVideoRejectedDeviceId
+            val resource = castStream(song, device.protocol, allowLyricsVideo = allowLyricsVideo)
             var handedOff = false
             try {
                 if (!isCurrentHandoff()) return@launch
@@ -1212,7 +1220,42 @@ class MusicService :
                             )
                         }
                     }
-                if (!connected && isCurrentHandoff()) {
+                val finalConnected =
+                    if (!connected && resource.mimeType == "video/mp4" && isCurrentHandoff() && canStartCast()) {
+                        castVideoRejectedDeviceId = device.id
+                        val fallbackResource = castStream(song, device.protocol, allowLyricsVideo = false)
+                        if (fallbackResource != null && isCurrentHandoff() && canStartCast()) {
+                            var fallbackHandedOff = false
+                            try {
+                                fallbackHandedOff = true
+                                castManager.cast(
+                                    device = device,
+                                    media =
+                                        CastMedia(
+                                            song,
+                                            song.previewThumbnailUrl,
+                                            fallbackResource,
+                                            duration,
+                                            player.queueState.value.let {
+                                                it.entries.getOrNull(it.currentIndex)
+                                            },
+                                        ),
+                                    positionMs = position,
+                                    autoplay = playing,
+                                    volume = volume,
+                                    shouldCommit = ::isCurrentHandoff,
+                                )
+                            } finally {
+                                if (!fallbackHandedOff) fallbackResource.discardCastTemporaryFile()
+                            }
+                        } else {
+                            fallbackResource?.discardCastTemporaryFile()
+                            false
+                        }
+                    } else {
+                        connected
+                    }
+                if (!finalConnected && isCurrentHandoff()) {
                     restoreLocalPlaybackAfterCast(position, playing)
                 }
             } finally {
@@ -1224,21 +1267,106 @@ class MusicService :
     private suspend fun castStream(
         song: SongItem,
         protocol: CastProtocol?,
-    ): PlaybackResource? =
-        resolveCastResource(
-            song = song,
-            protocol = protocol,
-            hints = song.toAndroidContentHints(wantVideo = false),
-            audioQuality = playbackAudioQuality(),
-            workDirectory = File(cacheDir, "cast"),
-            storedResources = {
-                listOf(player.currentPlaybackResource.value, audioCacheManager.getCachedPlaybackResource(song, touch = false))
-            },
-            stageStoredResource = { stored, workDirectory ->
-                stageAndroidStoredCastResource(stored, protocol, workDirectory)
-            },
-            resolver = streamResolver,
-        )
+        allowLyricsVideo: Boolean = true,
+    ): PlaybackResource? {
+        val workDirectory = File(cacheDir, "cast")
+        val audioResource =
+            resolveCastResource(
+                song = song,
+                protocol = protocol,
+                hints = song.toAndroidContentHints(wantVideo = false),
+                audioQuality = playbackAudioQuality(),
+                workDirectory = workDirectory,
+                storedResources = {
+                    listOf(player.currentPlaybackResource.value, audioCacheManager.getCachedPlaybackResource(song, touch = false))
+                },
+                stageStoredResource = { stored, stageDir ->
+                    stageAndroidStoredCastResource(stored, protocol, stageDir)
+                },
+                resolver = streamResolver,
+            ) ?: return null
+
+        if (!allowLyricsVideo || protocol != CastProtocol.GOOGLE_CAST || !Settings.shared.castLyricsVideoEnabled) {
+            return audioResource
+        }
+
+        val lyricsVideoResource = maybeBuildLyricsVideoResource(song, audioResource, workDirectory)
+        return if (lyricsVideoResource != null) {
+            audioResource.discardCastTemporaryFile()
+            lyricsVideoResource
+        } else {
+            audioResource
+        }
+    }
+
+    private suspend fun maybeBuildLyricsVideoResource(
+        song: SongItem,
+        baseAudioResource: PlaybackResource,
+        workDirectory: File,
+    ): PlaybackResource? {
+        val artistQuery = song.artists.joinToString(", ") { it.name }.ifBlank { song.customArtist.orEmpty() }
+        val durationMs = song.duration?.takeIf { it > 0L }?.times(1_000L)
+        val lyricsResult =
+            withTimeoutOrNull(6_000L) {
+                runCatching {
+                    lyricsRepository.getLyrics(
+                        videoId = song.id,
+                        title = song.title,
+                        artist = artistQuery,
+                        duration = durationMs,
+                        album = song.album?.name,
+                    )
+                }.getOrNull()
+            } ?: return null
+
+        val entries = LyricsUtils.parseLyrics(lyricsResult.lyrics)
+        if (!LyricsUtils.hasPlaybackTiming(entries)) return null
+
+        val songOffsetMs = runCatching { lyricsRepository.getLyricsOffset(song.id) }.getOrDefault(0)
+        val totalOffsetMs = LyricsUtils.combinedLyricsOffsetMs(songOffsetMs, Settings.shared.globalLyricsOffsetMs)
+
+        val baseMime = baseAudioResource.mimeType?.substringBefore(';')?.trim()?.lowercase()
+        val aacAudioResource =
+            if (baseMime == "audio/mp4" || baseMime == "audio/x-m4a") {
+                baseAudioResource
+            } else {
+                resolveCastResource(
+                    song = song,
+                    protocol = CastProtocol.DLNA,
+                    hints = song.toAndroidContentHints(wantVideo = false),
+                    audioQuality = AudioQuality.MP4,
+                    workDirectory = workDirectory,
+                    storedResources = { emptyList() },
+                    resolver = streamResolver,
+                )
+            } ?: return null
+
+        val extraResource = aacAudioResource.takeIf { it !== baseAudioResource }
+        return try {
+            val mp4File =
+                CastLyricsVideoGenerator.generate(
+                    song = song,
+                    audioResource = aacAudioResource,
+                    entries = entries,
+                    offsetMs = totalOffsetMs,
+                    workDirectory = workDirectory,
+                    httpClient = sharedOkHttpClient,
+                ) ?: return null
+            aacAudioResource.copy(
+                url = mp4File.absolutePath,
+                headers = emptyMap(),
+                contentLengthBytes = mp4File.length(),
+                mimeType = "video/mp4",
+                sabrBootstrap = null,
+                sabrVideoBootstrap = null,
+                clientName = "local",
+                profileId = CAST_TEMPORARY_FILE_PROFILE,
+                useRangeChunks = false,
+            )
+        } finally {
+            extraResource?.discardCastTemporaryFile()
+        }
+    }
 
     private suspend fun stageAndroidStoredCastResource(
         resource: PlaybackResource,
@@ -2314,7 +2442,11 @@ class MusicService :
             }
         if (!isCurrentRequest()) return false
         if (remoteState != null) {
-            val resource = withQueueLoading(isPlaybackLoading = true) { castStream(request.song, remoteState.device?.protocol) }
+            val allowLyricsVideo = remoteState.device?.id != castVideoRejectedDeviceId
+            val resource =
+                withQueueLoading(isPlaybackLoading = true) {
+                    castStream(request.song, remoteState.device?.protocol, allowLyricsVideo = allowLyricsVideo)
+                }
             var handedOff = false
             val replacementResult =
                 try {

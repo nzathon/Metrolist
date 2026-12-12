@@ -68,6 +68,15 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 settings.castEnabled = it
             }
             if (host.platform == SettingsPlatform.ANDROID) {
+                switch(
+                    id = "castLyricsVideoEnabled",
+                    title = stringResource(Res.string.cast_lyrics_video),
+                    description = stringResource(Res.string.cast_lyrics_video_description),
+                    checked = settings.castLyricsVideoEnabled,
+                    enabled = settings.castEnabled,
+                ) {
+                    settings.castLyricsVideoEnabled = it
+                }
                 inlineSlider(
                     id = "castVolumeStep",
                     title = stringResource(Res.string.cast_volume_step),

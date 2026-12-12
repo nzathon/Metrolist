@@ -59,25 +59,32 @@ internal fun CastSessionState.withGoogleCastMedia(
 internal fun googleCastMediaInformation(
     mediaUrl: String,
     media: CastMedia,
-): JsonObject =
-    buildJsonObject {
+): JsonObject {
+    val contentType = requireNotNull(media.resource.mimeType).substringBefore(';').trim()
+    val isVideo = contentType.startsWith("video/")
+    return buildJsonObject {
         put("contentId", mediaUrl)
         put("streamType", "BUFFERED")
-        put("contentType", requireNotNull(media.resource.mimeType).substringBefore(';').trim())
+        put("contentType", contentType)
         put("duration", media.durationMs / 1000.0)
         put(
             "metadata",
             buildJsonObject {
-                put("metadataType", 3)
+                put("metadataType", if (isVideo) 0 else 3)
                 put("title", media.title)
-                media.artist?.takeIf(String::isNotBlank)?.let { put("artist", it) }
-                media.album?.takeIf(String::isNotBlank)?.let { put("albumName", it) }
+                if (isVideo) {
+                    media.artist?.takeIf(String::isNotBlank)?.let { put("subtitle", it) }
+                } else {
+                    media.artist?.takeIf(String::isNotBlank)?.let { put("artist", it) }
+                    media.album?.takeIf(String::isNotBlank)?.let { put("albumName", it) }
+                }
                 media.artworkUrl?.let { artwork ->
                     put("images", buildJsonArray { add(buildJsonObject { put("url", artwork) }) })
                 }
             },
         )
     }
+}
 
 internal fun receiverApplicationRunning(
     receiverStatus: JsonObject,

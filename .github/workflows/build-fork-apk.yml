@@ -1,0 +1,81 @@
+name: Build Fork Debug APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: fork-android-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Validate Compose resources
+        run: python3 scripts/check_compose_resource_escapes.py
+
+      - name: Read appVersion
+        id: config
+        shell: bash
+        run: |
+          version=""
+          while IFS='=' read -r key value; do
+            if [[ "$key" == "appVersion" ]]; then
+              version="$value"
+              break
+            fi
+          done < gradle.properties
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare CI Gradle
+        uses: ./.github/actions/prepare-ci-gradle
+        with:
+          cache-scope: fork-android-debug
+          persist-configuration-cache: 'false'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          accept-android-sdk-licenses: false
+          packages: ''
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: android --sdk="$ANDROID_HOME" --no-metrics sdk install platform-tools < <(yes)
+
+      - name: Build Debug APK
+        shell: bash
+        env:
+          SENTRY_AUTH_TOKEN: ''
+        run: |
+          ./gradlew :androidApp:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers="$(nproc)" \
+            "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+
+      - name: Collect APK
+        shell: bash
+        env:
+          APP_VERSION: ${{ steps.config.outputs.version }}
+        run: |
+          python3 scripts/collect_android_apks.py \
+            "androidApp/build/outputs/apk/debug" dist "$APP_VERSION" debug
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: metrolist-lyrics-cast-debug
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 7
