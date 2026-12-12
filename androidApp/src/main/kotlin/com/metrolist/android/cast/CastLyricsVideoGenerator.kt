@@ -33,6 +33,7 @@ import com.metrolist.shared.cast.createCastTemporaryFile
 import com.metrolist.shared.cast.deleteCastTemporaryFile
 import com.metrolist.shared.model.LyricsEntry
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.previewThumbnailUrl
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
