@@ -69,9 +69,11 @@ import com.metrolist.shared.constants.CarLightsEnabledKey
 import com.metrolist.shared.constants.CarLightsRearRoleKey
 import com.metrolist.shared.constants.CarLightsVividKey
 import com.metrolist.shared.constants.CastEnabledKey
+import com.metrolist.shared.cast.CastWebLyricsTheme
 import com.metrolist.shared.cast.GoogleCastMode
 import com.metrolist.shared.constants.CastGoogleCastModeKey
 import com.metrolist.shared.constants.CastLyricsVideoEnabledKey
+import com.metrolist.shared.constants.CastWebLyricsThemeKey
 import com.metrolist.shared.constants.CastWebReceiverAppIdKey
 import com.metrolist.shared.constants.CastVolumeStepKey
 import com.metrolist.shared.constants.ClassicRecommendationsKey
@@ -450,6 +452,12 @@ class Settings(
             castLyricsVideoEnabled = value == GoogleCastMode.LYRICS_VIDEO
         }
     var castWebReceiverAppId by preference(CastWebReceiverAppIdKey, "")
+    private var castWebLyricsThemeRaw by preference(CastWebLyricsThemeKey, CastWebLyricsTheme.SPLIT.storageValue)
+    var castWebLyricsTheme: CastWebLyricsTheme
+        get() = CastWebLyricsTheme.fromStorage(castWebLyricsThemeRaw)
+        set(value) {
+            castWebLyricsThemeRaw = value.storageValue
+        }
     var castVolumeStep by preference(CastVolumeStepKey, 5)
     var showPlayerCastButton by preference(ShowPlayerCastButtonKey, true)
     var showPlayerVideoButton by preference(ShowPlayerVideoButtonKey, true)

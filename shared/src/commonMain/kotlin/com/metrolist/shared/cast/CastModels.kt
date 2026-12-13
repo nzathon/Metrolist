@@ -23,6 +23,20 @@ enum class GoogleCastMode(
     }
 }
 
+enum class CastWebLyricsTheme(
+    val storageValue: String,
+) {
+    SPLIT("split"),
+    FULL_LYRICS("full_lyrics"),
+    MINIMAL("minimal"),
+    VINYL("vinyl"),
+    ;
+
+    companion object {
+        fun fromStorage(value: String?): CastWebLyricsTheme = entries.firstOrNull { it.storageValue == value } ?: SPLIT
+    }
+}
+
 data class CastDevice(
     val id: String,
     val name: String,
@@ -64,6 +78,7 @@ data class CastState(
     val queueEntry: MusicQueueEntry? = null,
     val mediaVideoId: String? = null,
     val seekGeneration: Long = 0L,
+    val webLyricsUrl: String? = null,
 ) {
     val isConnected: Boolean
         get() = status == CastConnectionStatus.CONNECTED && device != null

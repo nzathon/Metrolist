@@ -4,6 +4,7 @@ package com.metrolist.shared.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,10 +17,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,22 +34,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.cast.CastConnectionStatus
 import com.metrolist.shared.cast.CastDevice
 import com.metrolist.shared.cast.CastProtocol
 import com.metrolist.shared.cast.CastState
+import com.metrolist.shared.cast.CastWebLyricsTheme
 import com.metrolist.shared.cast.GoogleCastMode
 import com.metrolist.shared.deviceconnect.DcSyncState
 import com.metrolist.shared.deviceconnect.DeviceConnectManager
@@ -59,6 +68,16 @@ import com.metrolist.shared.generated.resources.cast_mode_lyrics_video
 import com.metrolist.shared.generated.resources.cast_mode_web_lyrics
 import com.metrolist.shared.generated.resources.cast_option_lyrics_suffix
 import com.metrolist.shared.generated.resources.cast_option_web_lyrics_suffix
+import com.metrolist.shared.generated.resources.cast_web_lyrics_companion_description
+import com.metrolist.shared.generated.resources.cast_web_lyrics_companion_title
+import com.metrolist.shared.generated.resources.cast_web_lyrics_copied
+import com.metrolist.shared.generated.resources.cast_web_lyrics_copy_link
+import com.metrolist.shared.generated.resources.cast_web_lyrics_share_link
+import com.metrolist.shared.generated.resources.cast_web_lyrics_theme
+import com.metrolist.shared.generated.resources.cast_web_lyrics_theme_full
+import com.metrolist.shared.generated.resources.cast_web_lyrics_theme_minimal
+import com.metrolist.shared.generated.resources.cast_web_lyrics_theme_split
+import com.metrolist.shared.generated.resources.cast_web_lyrics_theme_vinyl
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.connected_devices
 import com.metrolist.shared.generated.resources.device_connect_default_device
@@ -77,8 +96,11 @@ import com.metrolist.shared.generated.resources.scrobble_connecting
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.DropdownMenu
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.utils.setText
 import com.metrolist.shared.ui.utils.toPolygonShape
 import com.metrolist.shared.ui.utils.verticalScrollWithDrag
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -97,6 +119,7 @@ fun ConnectedDevicesContent(
     onOpenIntegrations: (() -> Unit)? = null,
     closeButtonModifier: Modifier = Modifier,
     showCastLyricsOption: Boolean = false,
+    onShareWebLyricsUrl: ((String) -> Unit)? = null,
 ) {
     val activeCast = castState.device.takeIf { Settings.shared.castEnabled && castState.status != CastConnectionStatus.DISCONNECTED }
     val availableCast = devices.filter { Settings.shared.castEnabled && it.id != activeCast?.id }
@@ -207,6 +230,18 @@ fun ConnectedDevicesContent(
                             onClick = { deviceState?.localDeviceId?.let(onTransferTo) },
                         )
                     }
+                }
+                val companionUrl =
+                    castState.webLyricsUrl?.takeIf {
+                        activeCast != null &&
+                            castState.status == CastConnectionStatus.CONNECTED &&
+                            castState.isConnected
+                    }
+                if (companionUrl != null) {
+                    WebLyricsCastControlsCard(
+                        companionUrl = companionUrl,
+                        onShareUrl = onShareWebLyricsUrl,
+                    )
                 }
             }
             DeviceSectionTitle(stringResource(Res.string.available_devices))
@@ -440,3 +475,141 @@ private data class CastOptionRow(
     val device: CastDevice,
     val mode: GoogleCastMode?,
 )
+
+@Composable
+private fun WebLyricsCastControlsCard(
+    companionUrl: String,
+    onShareUrl: ((String) -> Unit)?,
+) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var copied by remember(companionUrl) { mutableStateOf(false) }
+    val selectedTheme = Settings.shared.castWebLyricsTheme
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2_000L)
+            copied = false
+        }
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    MetrolistIcons.Outlined.Palette,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = stringResource(Res.string.cast_web_lyrics_theme),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CastWebLyricsTheme.entries.forEach { theme ->
+                    val label =
+                        stringResource(
+                            when (theme) {
+                                CastWebLyricsTheme.SPLIT -> Res.string.cast_web_lyrics_theme_split
+                                CastWebLyricsTheme.FULL_LYRICS -> Res.string.cast_web_lyrics_theme_full
+                                CastWebLyricsTheme.MINIMAL -> Res.string.cast_web_lyrics_theme_minimal
+                                CastWebLyricsTheme.VINYL -> Res.string.cast_web_lyrics_theme_vinyl
+                            },
+                        )
+                    ExpressiveFilterChip(
+                        selected = selectedTheme == theme,
+                        onClick = { Settings.shared.castWebLyricsTheme = theme },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = stringResource(Res.string.cast_web_lyrics_companion_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(Res.string.cast_web_lyrics_companion_description),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = companionUrl,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        scope.launch {
+                            clipboard.setText(companionUrl)
+                            copied = true
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Icon(
+                        MetrolistIcons.Outlined.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        text = stringResource(if (copied) Res.string.cast_web_lyrics_copied else Res.string.cast_web_lyrics_copy_link),
+                        maxLines = 1,
+                    )
+                }
+                if (onShareUrl != null) {
+                    Button(
+                        onClick = { onShareUrl(companionUrl) },
+                        modifier = Modifier.weight(1f),
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            MetrolistIcons.Outlined.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            text = stringResource(Res.string.cast_web_lyrics_share_link),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

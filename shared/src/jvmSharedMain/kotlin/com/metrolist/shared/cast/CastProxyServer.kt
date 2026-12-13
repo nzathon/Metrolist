@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -145,6 +146,8 @@ internal class CastProxyServer(
         val gen: Long = 0L,
         val mediaGeneration: Long = 0L,
         val cmdSeq: Long = 0L,
+        val themeSeq: Long = 0L,
+        val theme: String = CastWebLyricsTheme.SPLIT.storageValue,
         val command: String? = null,
         val seekPositionMs: Long = 0L,
         val autoplay: Boolean = false,
@@ -166,6 +169,7 @@ internal class CastProxyServer(
     private val _webReceiverReports = MutableStateFlow<WebReceiverReport?>(null)
     val webReceiverReports: StateFlow<WebReceiverReport?> = _webReceiverReports.asStateFlow()
     @Volatile private var lastWebReportAtMs = 0L
+    @Volatile private var lastWebReport: WebReceiverReport? = null
 
     @Volatile private var currentStream = Stream(media)
     private val streams = ConcurrentHashMap<String, Stream>().apply { put(currentStream.token, currentStream) }
@@ -235,12 +239,15 @@ internal class CastProxyServer(
         return "http://$host:$port/receiver/$webReceiverToken/index.html"
     }
 
+    fun companionLyricsUrl(): String = "${webReceiverUrl()}?readonly=1"
+
     fun updateWebReceiverMedia(
         audioUrl: String,
         media: CastMedia,
         positionMs: Long,
         autoplay: Boolean,
         mediaGeneration: Long,
+        theme: CastWebLyricsTheme = CastWebLyricsTheme.SPLIT,
     ) {
         val relativeAudio = runCatching { URI(audioUrl).rawPath }.getOrNull()?.takeIf { it.isNotBlank() } ?: audioUrl
         synchronized(webStateLock) {
@@ -248,6 +255,8 @@ internal class CastProxyServer(
                 webSnapshot.copy(
                     gen = webSnapshot.gen + 1L,
                     mediaGeneration = mediaGeneration,
+                    themeSeq = webSnapshot.themeSeq + 1L,
+                    theme = theme.storageValue,
                     command = null,
                     seekPositionMs = 0L,
                     autoplay = autoplay,
@@ -259,6 +268,17 @@ internal class CastProxyServer(
                     artworkUrl = media.artworkUrl,
                     durationMs = media.durationMs.coerceAtLeast(0L),
                     lyrics = media.webLyrics ?: CastWebLyricsPayload(),
+                )
+        }
+    }
+
+    fun updateWebReceiverTheme(theme: CastWebLyricsTheme) {
+        synchronized(webStateLock) {
+            if (webSnapshot.theme == theme.storageValue) return
+            webSnapshot =
+                webSnapshot.copy(
+                    theme = theme.storageValue,
+                    themeSeq = webSnapshot.themeSeq + 1L,
                 )
         }
     }
@@ -679,21 +699,33 @@ internal class CastProxyServer(
     ) {
         when {
             (method == "GET" || method == "HEAD") && subPath == "index.html" -> {
-                _webReceiverAttached.value = true
+                val params = parseQueryParams(query)
+                val isReadOnly = params["readonly"] == "1" || params["mode"] == "view"
+                if (!isReadOnly) _webReceiverAttached.value = true
                 val body = CastWebLyricsReceiverHtml.render(webReceiverToken).toByteArray(Charsets.UTF_8)
                 writeBytesResponse(socket, "text/html; charset=utf-8", body, sendBody = method == "GET")
             }
             (method == "GET" || method == "HEAD") && subPath == "state" -> {
-                _webReceiverAttached.value = true
                 val params = parseQueryParams(query)
+                val isReadOnly = params["readonly"] == "1" || params["mode"] == "view"
+                if (!isReadOnly) _webReceiverAttached.value = true
                 val clientGen = params["gen"]?.toLongOrNull()
                 val clientCmd = params["cmd"]?.toLongOrNull()
+                val clientTheme = params["theme"]?.toLongOrNull()
                 val snapshot = synchronized(webStateLock) { webSnapshot }
                 val jsonText =
-                    if (clientGen != null && clientCmd != null && clientGen == snapshot.gen && clientCmd == snapshot.cmdSeq) {
-                        """{"unchanged":true}"""
-                    } else {
-                        serializeWebSnapshot(snapshot)
+                    when {
+                        isReadOnly && clientGen != null && clientGen == snapshot.gen ->
+                            serializeCompanionPlaybackState(snapshot)
+                        !isReadOnly &&
+                            clientGen != null &&
+                            clientCmd != null &&
+                            clientTheme != null &&
+                            clientGen == snapshot.gen &&
+                            clientCmd == snapshot.cmdSeq &&
+                            clientTheme == snapshot.themeSeq ->
+                            """{"unchanged":true}"""
+                        else -> serializeWebSnapshot(snapshot)
                     }
                 writeBytesResponse(
                     socket,
@@ -716,7 +748,7 @@ internal class CastProxyServer(
                 if (parsed != null) {
                     val now = System.currentTimeMillis()
                     lastWebReportAtMs = now
-                    _webReceiverReports.value =
+                    val report =
                         WebReceiverReport(
                             mediaGeneration = parsed["mediaGeneration"]?.jsonPrimitive?.longOrNull ?: 0L,
                             positionMs = parsed["positionMs"]?.jsonPrimitive?.longOrNull ?: 0L,
@@ -727,6 +759,8 @@ internal class CastProxyServer(
                             error = parsed["error"]?.jsonPrimitive?.contentOrNull,
                             reportedAtMs = now,
                         )
+                    lastWebReport = report
+                    _webReceiverReports.value = report
                 }
                 val output = downstreamSink(socket)
                 output.write("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
@@ -762,11 +796,50 @@ internal class CastProxyServer(
             }.toMap()
     }
 
+    private fun buildPlaybackJson(snapshot: WebReceiverSnapshot): JsonObject {
+        val report = lastWebReport?.takeIf { it.mediaGeneration == snapshot.mediaGeneration }
+        val durationMs = report?.durationMs?.takeIf { it > 0L } ?: snapshot.durationMs
+        val isPlaying = report?.isPlaying ?: snapshot.autoplay
+        val isBuffering = report?.isBuffering ?: false
+        val hasEnded = report?.hasEnded ?: false
+        val rawPositionMs =
+            if (report != null) {
+                val basePos = report.positionMs.coerceAtLeast(0L)
+                if (isPlaying && !isBuffering && !hasEnded) {
+                    val elapsed = (System.currentTimeMillis() - report.reportedAtMs).coerceIn(0L, 5_000L)
+                    basePos + elapsed
+                } else {
+                    basePos
+                }
+            } else {
+                snapshot.positionMs.coerceAtLeast(0L)
+            }
+        val clampedPosMs = if (durationMs > 0L) rawPositionMs.coerceIn(0L, durationMs) else rawPositionMs
+        return buildJsonObject {
+            put("positionMs", clampedPosMs)
+            put("durationMs", durationMs)
+            put("isPlaying", isPlaying)
+            put("isBuffering", isBuffering)
+            put("hasEnded", hasEnded)
+        }
+    }
+
+    private fun serializeCompanionPlaybackState(snapshot: WebReceiverSnapshot): String =
+        buildJsonObject {
+            put("gen", snapshot.gen)
+            put("themeSeq", snapshot.themeSeq)
+            put("theme", snapshot.theme)
+            put("playback", buildPlaybackJson(snapshot))
+        }.toString()
+
     private fun serializeWebSnapshot(snapshot: WebReceiverSnapshot): String =
         buildJsonObject {
             put("gen", snapshot.gen)
             put("mediaGeneration", snapshot.mediaGeneration)
             put("cmdSeq", snapshot.cmdSeq)
+            put("themeSeq", snapshot.themeSeq)
+            put("theme", snapshot.theme)
+            put("playback", buildPlaybackJson(snapshot))
             snapshot.command?.let { put("command", it) }
             put("seekPositionMs", snapshot.seekPositionMs)
             put("autoplay", snapshot.autoplay)
@@ -877,8 +950,8 @@ internal class CastProxyServer(
     }
 }
 
-private const val PROXY_WORKERS = 8
-private const val PROXY_BACKLOG = 16
+private const val PROXY_WORKERS = 16
+private const val PROXY_BACKLOG = 32
 private const val ACCEPT_THREAD_JOIN_TIMEOUT_MS = 2_000L
 private const val MAX_UPSTREAM_RETRIES = 3
 private const val MAX_UPSTREAM_REFRESHES = 2

@@ -15,6 +15,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
 import com.metrolist.shared.generated.resources.*
+import com.metrolist.shared.cast.CastWebLyricsTheme
 import com.metrolist.shared.cast.GoogleCastMode
 import com.metrolist.shared.settings.KeepScreenOnMode
 import com.metrolist.shared.settings.LoudnessLevel
@@ -86,6 +87,25 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                     enabled = settings.castEnabled,
                 ) { choiceId ->
                     GoogleCastMode.fromStorage(choiceId)?.let { settings.castGoogleCastMode = it }
+                }
+                val webThemeChoices =
+                    listOf(
+                        SettingsChoice(CastWebLyricsTheme.SPLIT.storageValue, stringResource(Res.string.cast_web_lyrics_theme_split)),
+                        SettingsChoice(CastWebLyricsTheme.FULL_LYRICS.storageValue, stringResource(Res.string.cast_web_lyrics_theme_full)),
+                        SettingsChoice(CastWebLyricsTheme.MINIMAL.storageValue, stringResource(Res.string.cast_web_lyrics_theme_minimal)),
+                        SettingsChoice(CastWebLyricsTheme.VINYL.storageValue, stringResource(Res.string.cast_web_lyrics_theme_vinyl)),
+                    )
+                val selectedWebTheme = settings.castWebLyricsTheme
+                choice(
+                    id = "castWebLyricsTheme",
+                    title = stringResource(Res.string.cast_web_lyrics_theme),
+                    description = stringResource(Res.string.cast_web_lyrics_theme_description),
+                    valueLabel = webThemeChoices.firstOrNull { it.id == selectedWebTheme.storageValue }?.label,
+                    choices = webThemeChoices,
+                    selectedChoiceId = selectedWebTheme.storageValue,
+                    enabled = settings.castEnabled && selectedCastMode == GoogleCastMode.WEB_LYRICS,
+                ) { choiceId ->
+                    settings.castWebLyricsTheme = CastWebLyricsTheme.fromStorage(choiceId)
                 }
                 text(
                     id = "castWebReceiverAppId",

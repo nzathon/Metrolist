@@ -83,7 +83,7 @@ class JvmCastManager(
     private var discoveryJob: Job? = null
     private var sessionStateJob: Job? = null
     private var streamRequestJob: Job? = null
-    private var session: CastSession? = null
+    @Volatile private var session: CastSession? = null
     private var proxy: CastProxyServer? = null
     private var mediaGeneration = 0L
 
@@ -103,6 +103,13 @@ class JvmCastManager(
                         disconnectLocked(stopRemote = true, finalState = _state.value.afterDisconnect())
                     }
                 }
+            }
+        }
+
+    private val webThemeJob =
+        scope.launch {
+            snapshotFlow { settings.castWebLyricsTheme }.collect { theme ->
+                (session as? GoogleCastWebLyricsSession)?.setTheme(theme)
             }
         }
 
@@ -251,6 +258,7 @@ class JvmCastManager(
                                                 port = device.port,
                                                 proxy = nextProxy,
                                                 appId = customAppId.ifBlank { GoogleCastWebLyricsSession.DEFAULT_DASHCAST_APP_ID },
+                                                initialTheme = settings.castWebLyricsTheme,
                                             )
                                         } else {
                                             GoogleCastSession(scope, receiverAddress, device.port)
@@ -288,6 +296,7 @@ class JvmCastManager(
                             volume = nextSession.state.value.volume,
                             hasEnded = false,
                             error = null,
+                            webLyricsUrl = nextSession.state.value.webLyricsUrl,
                         )
                     observeSessionState(nextSession, device, nextMediaGeneration)
                     if (autoplay) watchStreamRequest(nextProxy, nextMediaGeneration)
@@ -455,6 +464,7 @@ class JvmCastManager(
                                 mediaGeneration = nextMediaGeneration,
                                 queueEntry = media.queueEntry,
                                 mediaVideoId = media.resource.musicVideoId ?: media.resource.videoId,
+                                webLyricsUrl = activeSession.state.value.webLyricsUrl,
                             )
                         observeSessionState(activeSession, device, nextMediaGeneration)
                         if (autoplay) watchStreamRequest(activeProxy, nextMediaGeneration)
@@ -531,6 +541,7 @@ class JvmCastManager(
 
     suspend fun release() {
         enabledJob.cancelAndJoin()
+        webThemeJob.cancelAndJoin()
         stopDiscovery()
         discoveryJob?.join()
         disconnect()
@@ -539,6 +550,7 @@ class JvmCastManager(
 
     fun closeImmediately() {
         enabledJob.cancel()
+        webThemeJob.cancel()
         stopDiscovery()
         streamRequestJob?.cancel()
         streamRequestJob = null
@@ -651,6 +663,7 @@ class JvmCastManager(
                             hasEnded = acceptedCastPlaybackEnd(playback.hasEnded, operationLock.remoteStopRequested),
                             error = _state.value.error.takeUnless { it == CastError.STREAM_UNREACHABLE && proxy?.hasMediaRequest == true },
                             mediaGeneration = expectedMediaGeneration,
+                            webLyricsUrl = playback.webLyricsUrl,
                         )
                 }
             }
@@ -943,6 +956,7 @@ internal fun CastState.afterDisconnect(
         isBuffering = false,
         error = error,
         mediaGeneration = mediaGeneration,
+        webLyricsUrl = null,
     )
 
 fun systemCastNetworkAddresses(): List<InetAddress> =

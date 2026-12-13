@@ -9,6 +9,7 @@
 
 package com.metrolist.android.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -102,6 +103,15 @@ fun PlayerDeviceConnectSheet(
             permissionRequired = !permissionGranted && requiredPermission != null,
             onOpenIntegrations = onNavigateToIntegrations,
             showCastLyricsOption = true,
+            onShareWebLyricsUrl = { url ->
+                val intent =
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, url)
+                    }
+                val chooser = Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val _ = runCatching { context.startActivity(chooser) }
+            },
         )
     }
 }

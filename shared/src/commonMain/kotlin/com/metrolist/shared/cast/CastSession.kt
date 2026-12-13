@@ -77,6 +77,7 @@ internal data class CastSessionState(
     val volume: Float = 1f,
     val hasEnded: Boolean = false,
     val mediaGeneration: Long = 0L,
+    val webLyricsUrl: String? = null,
 )
 
 internal interface CastSession {

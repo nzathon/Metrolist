@@ -5936,4 +5936,15 @@
     <string name="cast_web_receiver_app_id">Web receiver App ID (optional)</string>
     <string name="cast_web_receiver_app_id_description">Leave blank to use the free built-in DashCast receiver (84912283) without Cast Developer Console registration, or enter a custom receiver App ID</string>
     <string name="cast_web_receiver_app_id_placeholder">84912283</string>
+    <string name="cast_web_lyrics_theme">Web lyrics theme</string>
+    <string name="cast_web_lyrics_theme_description">Choose the TV and companion web layout when casting live web lyrics</string>
+    <string name="cast_web_lyrics_theme_split">Split</string>
+    <string name="cast_web_lyrics_theme_full">Full lyrics</string>
+    <string name="cast_web_lyrics_theme_minimal">Minimal</string>
+    <string name="cast_web_lyrics_theme_vinyl">Vinyl</string>
+    <string name="cast_web_lyrics_companion_title">Watch lyrics on another phone</string>
+    <string name="cast_web_lyrics_companion_description">Open this link in a browser on the same Wi-Fi to view live synced lyrics without duplicate audio</string>
+    <string name="cast_web_lyrics_copy_link">Copy link</string>
+    <string name="cast_web_lyrics_copied">Copied</string>
+    <string name="cast_web_lyrics_share_link">Share</string>
 </resources>

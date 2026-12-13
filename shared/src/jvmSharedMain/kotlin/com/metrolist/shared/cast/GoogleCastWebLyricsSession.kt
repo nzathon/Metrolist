@@ -47,6 +47,7 @@ internal class GoogleCastWebLyricsSession(
     private val port: Int,
     private val proxy: CastProxyServer,
     private val appId: String = DEFAULT_DASHCAST_APP_ID,
+    initialTheme: CastWebLyricsTheme = CastWebLyricsTheme.SPLIT,
 ) : CastSession {
     private val json = Json { ignoreUnknownKeys = true }
     private val sourceId = "sender-${Random.nextInt().toUInt()}"
@@ -76,6 +77,9 @@ internal class GoogleCastWebLyricsSession(
     private var receiverLaunched = false
 
     @Volatile
+    private var currentTheme = initialTheme
+
+    @Volatile
     private var mediaGeneration = 0L
 
     @Volatile
@@ -103,13 +107,16 @@ internal class GoogleCastWebLyricsSession(
             positionMs = positionMs,
             autoplay = autoplay,
             mediaGeneration = mediaGeneration,
+            theme = currentTheme,
         )
         synchronized(stateLock) {
             check(!closed)
             _state.value =
                 _state.value
-                    .copy(mediaGeneration = mediaGeneration)
-                    .withGoogleCastMedia(media.durationMs, positionMs, autoplay)
+                    .copy(
+                        mediaGeneration = mediaGeneration,
+                        webLyricsUrl = proxy.companionLyricsUrl(),
+                    ).withGoogleCastMedia(media.durationMs, positionMs, autoplay)
             positionUpdatedAt = TimeSource.Monotonic.markNow()
         }
         if (!receiverLaunched) {
@@ -126,6 +133,13 @@ internal class GoogleCastWebLyricsSession(
             launchWebReceiver()
             startObservingReports()
             receiverLaunched = true
+        }
+    }
+
+    fun setTheme(theme: CastWebLyricsTheme) {
+        currentTheme = theme
+        if (!closed) {
+            proxy.updateWebReceiverTheme(theme)
         }
     }
 
