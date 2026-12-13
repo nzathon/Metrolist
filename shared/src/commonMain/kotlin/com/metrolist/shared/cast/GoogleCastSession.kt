@@ -242,8 +242,32 @@ internal class GoogleCastSession(
     }
 
     private suspend fun connectApplication() {
-        val (statusSeq, statusResponse) = requestWithSeq(RECEIVER_NAMESPACE, RECEIVER_ID, "GET_STATUS")
-        var matched = findDefaultReceiver(statusResponse)?.let { statusSeq to it }
+        var lastError: IllegalStateException? = null
+        repeat(2) { attempt ->
+            try {
+                connectApplicationAttempt(forceLaunch = attempt > 0)
+                return
+            } catch (error: IllegalStateException) {
+                lastError = error
+                val retryable = error.message?.contains("timed out", ignoreCase = true) != true
+                if (attempt == 0 && retryable && !closed) {
+                    delay(350.milliseconds)
+                } else {
+                    throw error
+                }
+            }
+        }
+        throw checkNotNull(lastError)
+    }
+
+    private suspend fun connectApplicationAttempt(forceLaunch: Boolean) {
+        var matched =
+            if (!forceLaunch) {
+                val (statusSeq, statusResponse) = requestWithSeq(RECEIVER_NAMESPACE, RECEIVER_ID, "GET_STATUS")
+                findDefaultReceiver(statusResponse)?.let { statusSeq to it }
+            } else {
+                null
+            }
         if (matched == null) {
             val launchStartSeq = messageSequences.value
             val (launchSeq, launchResponse) =
@@ -595,10 +619,10 @@ internal class GoogleCastSession(
         const val HEARTBEAT_NAMESPACE = "urn:x-cast:com.google.cast.tp.heartbeat"
         const val RECEIVER_NAMESPACE = "urn:x-cast:com.google.cast.receiver"
         const val MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media"
-        const val CONNECT_TIMEOUT_MS = 8_000
+        const val CONNECT_TIMEOUT_MS = 10_000
         const val READ_TIMEOUT_MS = 30_000
-        const val COMMAND_TIMEOUT_MS = 8_000L
-        const val LAUNCH_TIMEOUT_MS = 12_000L
+        const val COMMAND_TIMEOUT_MS = 10_000L
+        const val LAUNCH_TIMEOUT_MS = 18_000L
 
         // Receivers fetch and buffer the first segment before answering LOAD, which can take long on slow networks.
         const val LOAD_TIMEOUT_MS = 25_000L

@@ -164,6 +164,7 @@ import com.metrolist.shared.state.PodcastLibrary
 import com.metrolist.shared.state.PodcastPlaybackProgress
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.state.SongMetadataState
+import com.metrolist.shared.ui.components.stringResource
 import com.metrolist.shared.utils.normalizePlaybackTempo
 import com.metrolist.shared.youtube.benchmark.PlaybackBenchmarkRunner
 import com.metrolist.shared.youtube.playback.PlaybackEventKind
@@ -382,6 +383,8 @@ class MusicService :
     lateinit var castManager: JvmCastManager
         private set
     private val castSelectionGeneration = AtomicLong(0L)
+    private var castHandoffJob: Job? = null
+    @Volatile private var castPausedLocalPlayback = false
     @Volatile private var castVideoRejectedDeviceId: String? = null
     private var castWakeLock: PowerManager.WakeLock? = null
     private var castWifiLock: WifiManager.WifiLock? = null
@@ -1073,7 +1076,13 @@ class MusicService :
         serviceScope.launch {
             var wasConnected = false
             var handledEndGeneration: Long? = null
+            var lastNotifiedError: CastError? = null
             castManager.state.collect { state ->
+                val currentError = state.error.takeIf { Settings.shared.castEnabled }
+                if (currentError != null && currentError != lastNotifiedError) {
+                    serviceScope.launch { showCastErrorToast(currentError) }
+                }
+                lastNotifiedError = currentError
                 val keepAwake = state.isConnected && (state.isPlaying || state.isBuffering || player.playbackTransitionPending.value)
                 if (keepAwake) updateCastWakeLocks(true)
                 val suppressConnectionLoss = castDisconnectSuppression.onConnectionState(state.isConnected)
@@ -1144,6 +1153,19 @@ class MusicService :
 
     fun stopCastDiscovery() = castManager.stopDiscovery()
 
+    private suspend fun showCastErrorToast(error: CastError) {
+        val message = runCatching { getString(error.stringResource) }.getOrNull()?.takeIf(String::isNotBlank) ?: return
+        mainHandler.post {
+            Toast.makeText(this@MusicService, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun reportCastPreconditionError(error: CastError) {
+        val alreadyError = castManager.state.value.error == error
+        castManager.showError(error)
+        if (alreadyError) serviceScope.launch { showCastErrorToast(error) }
+    }
+
     private fun canStartCast(): Boolean {
         val sync = AndroidDeviceConnect.manager.remote
         val guest = AndroidListenTogetherManager.isGuestPlaybackLocked
@@ -1154,16 +1176,25 @@ class MusicService :
 
     fun castTo(device: CastDevice) {
         if (!Settings.shared.castEnabled) return
-        if (!canStartCast()) return
+        if (!canStartCast()) {
+            reportCastPreconditionError(CastError.LISTEN_TOGETHER_ACTIVE)
+            return
+        }
         val song = player.currentSong.value
         if (song == null) {
-            castManager.showError(CastError.NO_MEDIA)
+            reportCastPreconditionError(CastError.NO_MEDIA)
             return
         }
         val sessionId = queueCoordinator.queueSessionId
         val requestId = player.latestQueuePlaybackRequestId
         val playbackInstanceId = player.currentPlaybackInstanceId
         val selectionGeneration = castSelectionGeneration.incrementAndGet()
+        val previousCastState = castManager.state.value.takeIf { it.isConnected }
+        castHandoffJob?.cancel()
+        castPausedLocalPlayback = false
+        if (previousCastState == null) {
+            castManager.markConnecting(device)
+        }
 
         fun isCurrentHandoff(): Boolean =
             castSelectionGeneration.get() == selectionGeneration &&
@@ -1175,93 +1206,129 @@ class MusicService :
                     song.id,
                     player.currentSong.value?.id,
                 ) && player.currentPlaybackInstanceId == playbackInstanceId
-        serviceScope.launch {
-            val allowLyricsVideo = device.id != castVideoRejectedDeviceId
-            val resource = castStream(song, device.protocol, allowLyricsVideo = allowLyricsVideo)
-            var handedOff = false
-            try {
-                if (!isCurrentHandoff()) return@launch
-                if (!canStartCast()) return@launch
-                if (resource == null) {
-                    castManager.showError(CastError.UNSUPPORTED_STREAM)
-                    return@launch
-                }
-                val previousCastState = castManager.state.value.takeIf { it.isConnected }
-                val position = previousCastState?.positionMs ?: player.getRealtimePositionMs()
-                val playing = previousCastState?.isPlaying ?: player.isPlaying.value
-                val duration = previousCastState?.durationMs?.takeIf { it > 0L } ?: player.duration.value
-                val volume = previousCastState?.volume ?: player.volume.value
-                if (previousCastState == null && playing) player.pause()
-                previousCastState?.let { castDisconnectSuppression.beginReplacement() }
-                handedOff = true
-                val connected =
-                    try {
-                        castManager.cast(
-                            device = device,
-                            media =
-                                CastMedia(
-                                    song,
-                                    song.previewThumbnailUrl,
-                                    resource,
-                                    duration,
-                                    player.queueState.value.let {
-                                        it.entries.getOrNull(it.currentIndex)
-                                    },
-                                ),
-                            positionMs = position,
-                            autoplay = playing,
-                            volume = volume,
-                            shouldCommit = ::isCurrentHandoff,
-                        )
-                    } finally {
-                        previousCastState?.let {
-                            castDisconnectSuppression.finishReplacement(
-                                disconnected = !castManager.state.value.isConnected,
-                            )
-                        }
+        castHandoffJob =
+            serviceScope.launch {
+                var resource: PlaybackResource? = null
+                var handedOff = false
+                try {
+                    val allowLyricsVideo = device.id != castVideoRejectedDeviceId
+                    resource = castStream(song, device.protocol, allowLyricsVideo = allowLyricsVideo)
+                    if (!isCurrentHandoff()) {
+                        if (previousCastState == null) castManager.failConnecting()
+                        return@launch
                     }
-                val finalConnected =
-                    if (!connected && resource.mimeType == "video/mp4" && isCurrentHandoff() && canStartCast()) {
-                        castVideoRejectedDeviceId = device.id
-                        val fallbackResource = castStream(song, device.protocol, allowLyricsVideo = false)
-                        if (fallbackResource != null && isCurrentHandoff() && canStartCast()) {
-                            var fallbackHandedOff = false
-                            try {
-                                fallbackHandedOff = true
-                                castManager.cast(
-                                    device = device,
-                                    media =
-                                        CastMedia(
-                                            song,
-                                            song.previewThumbnailUrl,
-                                            fallbackResource,
-                                            duration,
-                                            player.queueState.value.let {
-                                                it.entries.getOrNull(it.currentIndex)
-                                            },
-                                        ),
-                                    positionMs = position,
-                                    autoplay = playing,
-                                    volume = volume,
-                                    shouldCommit = ::isCurrentHandoff,
+                    if (!canStartCast()) {
+                        if (previousCastState == null) {
+                            castManager.failConnecting(CastError.LISTEN_TOGETHER_ACTIVE)
+                        } else {
+                            reportCastPreconditionError(CastError.LISTEN_TOGETHER_ACTIVE)
+                        }
+                        return@launch
+                    }
+                    val activeResource = resource
+                    if (activeResource == null) {
+                        if (previousCastState == null) {
+                            castManager.failConnecting(CastError.UNSUPPORTED_STREAM)
+                        } else {
+                            castManager.showError(CastError.UNSUPPORTED_STREAM)
+                        }
+                        return@launch
+                    }
+                    val position = previousCastState?.positionMs ?: player.getRealtimePositionMs()
+                    val playing = previousCastState?.isPlaying ?: player.isPlaying.value
+                    val duration = previousCastState?.durationMs?.takeIf { it > 0L } ?: player.duration.value
+                    val volume = previousCastState?.volume ?: player.volume.value
+                    if (previousCastState == null && playing) {
+                        castPausedLocalPlayback = true
+                        player.pause()
+                    }
+                    previousCastState?.let { castDisconnectSuppression.beginReplacement() }
+                    handedOff = true
+                    val connected =
+                        try {
+                            castManager.cast(
+                                device = device,
+                                media =
+                                    CastMedia(
+                                        song,
+                                        song.previewThumbnailUrl,
+                                        activeResource,
+                                        duration,
+                                        player.queueState.value.let {
+                                            it.entries.getOrNull(it.currentIndex)
+                                        },
+                                    ),
+                                positionMs = position,
+                                autoplay = playing,
+                                volume = volume,
+                                shouldCommit = ::isCurrentHandoff,
+                            )
+                        } finally {
+                            previousCastState?.let {
+                                castDisconnectSuppression.finishReplacement(
+                                    disconnected = !castManager.state.value.isConnected,
                                 )
-                            } finally {
-                                if (!fallbackHandedOff) fallbackResource.discardCastTemporaryFile()
+                            }
+                        }
+                    val finalConnected =
+                        if (!connected && activeResource.mimeType == "video/mp4" && isCurrentHandoff() && canStartCast()) {
+                            castVideoRejectedDeviceId = device.id
+                            val fallbackResource = castStream(song, device.protocol, allowLyricsVideo = false)
+                            if (fallbackResource != null && isCurrentHandoff() && canStartCast()) {
+                                var fallbackHandedOff = false
+                                try {
+                                    fallbackHandedOff = true
+                                    castManager.cast(
+                                        device = device,
+                                        media =
+                                            CastMedia(
+                                                song,
+                                                song.previewThumbnailUrl,
+                                                fallbackResource,
+                                                duration,
+                                                player.queueState.value.let {
+                                                    it.entries.getOrNull(it.currentIndex)
+                                                },
+                                            ),
+                                        positionMs = position,
+                                        autoplay = playing,
+                                        volume = volume,
+                                        shouldCommit = ::isCurrentHandoff,
+                                    )
+                                } finally {
+                                    if (!fallbackHandedOff) fallbackResource.discardCastTemporaryFile()
+                                }
+                            } else {
+                                fallbackResource?.discardCastTemporaryFile()
+                                false
                             }
                         } else {
-                            fallbackResource?.discardCastTemporaryFile()
-                            false
+                            connected
                         }
-                    } else {
-                        connected
+                    if (finalConnected) {
+                        castPausedLocalPlayback = false
+                    } else if (isCurrentHandoff()) {
+                        castPausedLocalPlayback = false
+                        restoreLocalPlaybackAfterCast(position, playing)
                     }
-                if (!finalConnected && isCurrentHandoff()) {
-                    restoreLocalPlaybackAfterCast(position, playing)
+                } catch (e: CancellationException) {
+                    if (isCurrentHandoff() && previousCastState == null) {
+                        castManager.failConnecting()
+                    }
+                    throw e
+                } catch (error: Throwable) {
+                    Timber.tag(TAG).w(error, "Cast handoff failed before session load")
+                    if (isCurrentHandoff()) {
+                        if (previousCastState == null) {
+                            castManager.failConnecting(CastError.CONNECTION_FAILED)
+                        } else {
+                            castManager.showError(CastError.CONNECTION_FAILED)
+                        }
+                    }
+                } finally {
+                    if (!handedOff) resource?.discardCastTemporaryFile()
                 }
-            } finally {
-                if (!handedOff) resource?.discardCastTemporaryFile()
             }
-        }
     }
 
     private suspend fun castStream(
@@ -1344,14 +1411,16 @@ class MusicService :
         val extraResource = aacAudioResource.takeIf { it !== baseAudioResource }
         return try {
             val mp4File =
-                CastLyricsVideoGenerator.generate(
-                    song = song,
-                    audioResource = aacAudioResource,
-                    entries = entries,
-                    offsetMs = totalOffsetMs,
-                    workDirectory = workDirectory,
-                    httpClient = sharedOkHttpClient,
-                ) ?: return null
+                withTimeoutOrNull(25_000L) {
+                    CastLyricsVideoGenerator.generate(
+                        song = song,
+                        audioResource = aacAudioResource,
+                        entries = entries,
+                        offsetMs = totalOffsetMs,
+                        workDirectory = workDirectory,
+                        httpClient = sharedOkHttpClient,
+                    )
+                } ?: return null
             aacAudioResource.copy(
                 url = mp4File.absolutePath,
                 headers = emptyMap(),
@@ -1525,8 +1594,10 @@ class MusicService :
 
     fun disconnectCast() {
         castSelectionGeneration.incrementAndGet()
+        castHandoffJob?.cancel()
         serviceScope.launch {
             val remoteState = castManager.state.value
+            val wasConnected = remoteState.isConnected
             castDisconnectSuppression.beginExplicitDisconnect()
             try {
                 castManager.disconnect()
@@ -1535,7 +1606,13 @@ class MusicService :
                     disconnected = !castManager.state.value.isConnected,
                 )
             }
-            restoreLocalPlaybackAfterCast(remoteState.positionMs, remoteState.isPlaying)
+            if (wasConnected) {
+                castPausedLocalPlayback = false
+                restoreLocalPlaybackAfterCast(remoteState.positionMs, remoteState.isPlaying)
+            } else if (castPausedLocalPlayback) {
+                castPausedLocalPlayback = false
+                if (!shouldPauseLocalPlaybackInBackground()) player.resume()
+            }
         }
     }
 

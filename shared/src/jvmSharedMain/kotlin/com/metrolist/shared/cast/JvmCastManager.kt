@@ -161,6 +161,26 @@ class JvmCastManager(
         if (settings.castEnabled) _state.value = _state.value.copy(error = error)
     }
 
+    fun markConnecting(device: CastDevice) {
+        if (!settings.castEnabled) return
+        _state.value =
+            CastState(
+                status = CastConnectionStatus.CONNECTING,
+                device = device,
+                error = null,
+                mediaGeneration = mediaGeneration,
+            )
+    }
+
+    fun failConnecting(error: CastError? = null) {
+        val current = _state.value
+        if (current.status == CastConnectionStatus.CONNECTING) {
+            _state.value = CastState(error = error, mediaGeneration = mediaGeneration)
+        } else if (error != null) {
+            showError(error)
+        }
+    }
+
     suspend fun cast(
         device: CastDevice,
         media: CastMedia,
@@ -667,8 +687,11 @@ class JvmCastManager(
     }
 
     private fun resolveReceiverAddress(host: String): InetAddress {
-        val cleanHost = host.substringBefore('%')
-        val addresses = InetAddress.getAllByName(cleanHost)
+        val addresses =
+            runCatching { InetAddress.getAllByName(host) }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?: InetAddress.getAllByName(host.substringBefore('%'))
         return addresses
             .filter { !it.isAnyLocalAddress && !it.isMulticastAddress }
             .minByOrNull { if (it is Inet4Address) 0 else 1 }
@@ -676,6 +699,29 @@ class JvmCastManager(
     }
 
     private fun localAddressFor(receiverAddress: InetAddress): InetAddress {
+        val candidates = (localAddresses() + systemCastNetworkAddresses()).distinct()
+        val sameFamily = candidates.filter { it.javaClass == receiverAddress.javaClass }
+        val receiverBytes = receiverAddress.address
+        val subnet24Match =
+            if (receiverAddress is Inet4Address) {
+                sameFamily.firstOrNull { candidate ->
+                    val candBytes = candidate.address
+                    candBytes.size == 4 &&
+                        candBytes[0] == receiverBytes[0] &&
+                        candBytes[1] == receiverBytes[1] &&
+                        candBytes[2] == receiverBytes[2]
+                }
+            } else {
+                null
+            }
+        val subnet16Match =
+            sameFamily.firstOrNull { candidate ->
+                val candBytes = candidate.address
+                candBytes.size == receiverBytes.size &&
+                    candBytes.size >= 2 &&
+                    candBytes[0] == receiverBytes[0] &&
+                    candBytes[1] == receiverBytes[1]
+            }
         var routeProbeFailure: Throwable? = null
         val connectedAddress =
             runCatching {
@@ -684,20 +730,24 @@ class JvmCastManager(
                     socket.localAddress.takeUnless { it.isAnyLocalAddress || it.isLoopbackAddress }
                 }
             }.onFailure { routeProbeFailure = it }.getOrNull()
-        if (connectedAddress != null) return connectedAddress
+        if (connectedAddress != null) {
+            val matchesSubnet =
+                subnet24Match == null ||
+                    (
+                        connectedAddress is Inet4Address &&
+                            connectedAddress.address.let { bytes ->
+                                bytes.size == 4 &&
+                                    bytes[0] == receiverBytes[0] &&
+                                    bytes[1] == receiverBytes[1] &&
+                                    bytes[2] == receiverBytes[2]
+                            }
+                    )
+            if (matchesSubnet) return connectedAddress
+        }
 
-        val candidates = localAddresses()
-        val sameFamily = candidates.filter { it.javaClass == receiverAddress.javaClass }
-        val receiverBytes = receiverAddress.address
-        val subnetMatch =
-            sameFamily.firstOrNull { candidate ->
-                val candBytes = candidate.address
-                candBytes.size == receiverBytes.size &&
-                    candBytes.size >= 2 &&
-                    candBytes[0] == receiverBytes[0] &&
-                    candBytes[1] == receiverBytes[1]
-            }
-        if (subnetMatch != null) return subnetMatch
+        if (subnet24Match != null) return subnet24Match
+        if (subnet16Match != null) return subnet16Match
+        if (connectedAddress != null) return connectedAddress
 
         sameFamily.firstOrNull()?.let { return it }
         candidates.firstOrNull { isLocalNetworkAddress(it) && !it.isLoopbackAddress }?.let { return it }

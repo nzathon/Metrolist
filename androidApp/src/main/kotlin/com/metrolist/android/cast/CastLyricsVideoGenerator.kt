@@ -114,7 +114,7 @@ internal object CastLyricsVideoGenerator {
             } catch (e: CancellationException) {
                 deleteCastTemporaryFile(outputFile)
                 throw e
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 Timber.tag(TAG).w(error, "Failed to generate cast lyrics video")
                 deleteCastTemporaryFile(outputFile)
                 null
@@ -365,15 +365,16 @@ internal object CastLyricsVideoGenerator {
             return muxerStarted
         } finally {
             frameBitmap.recycle()
-            runCatching { encoder?.stop() }
-            runCatching { encoder?.release() }
-            runCatching { egl?.release() }
-            runCatching { inputSurface?.release() }
-            runCatching {
-                if (muxerStarted) muxer?.stop()
-                muxer?.release()
-            }
-            runCatching { extractor.release() }
+            val _ = runCatching { encoder?.stop() }
+            val _ = runCatching { encoder?.release() }
+            val _ = runCatching { egl?.release() }
+            val _ = runCatching { inputSurface?.release() }
+            val _ =
+                runCatching {
+                    if (muxerStarted) muxer?.stop()
+                    muxer?.release()
+                }
+            val _ = runCatching { extractor.release() }
         }
     }
 

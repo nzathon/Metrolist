@@ -186,7 +186,7 @@ internal fun protocolName(protocol: CastProtocol): String =
         },
     )
 
-internal val CastError.stringResource: StringResource
+val CastError.stringResource: StringResource
     get() =
         when (this) {
             CastError.DISCOVERY_FAILED -> Res.string.cast_discovery_failed

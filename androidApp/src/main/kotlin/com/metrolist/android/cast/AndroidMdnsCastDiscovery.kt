@@ -14,6 +14,7 @@ import com.metrolist.shared.cast.CastProtocol
 import com.metrolist.shared.cast.MdnsCastDiscovery
 import com.metrolist.shared.youtube.playback.PlaybackEventKind
 import com.metrolist.shared.youtube.playback.PlaybackEventLog
+import java.net.Inet4Address
 import java.util.ArrayDeque
 
 class AndroidMdnsCastDiscovery(
@@ -198,15 +199,20 @@ class AndroidMdnsCastDiscovery(
                                 ?.toString(Charsets.UTF_8)
                                 ?.takeIf(String::isNotBlank)
                                 ?: serviceInfo.serviceName
-                        onDeviceFound?.invoke(
-                            CastDevice(
-                                id = deviceId(protocol, serviceInfo.serviceName),
-                                name = friendlyName,
-                                protocol = protocol,
-                                host = requireNotNull(serviceInfo.host.hostAddress),
-                                port = serviceInfo.port,
-                            ),
-                        )
+                        val resolvedHost =
+                            preferredCastHostAddress(serviceInfo)
+                                ?.takeIf { serviceInfo.port > 0 }
+                        if (resolvedHost != null) {
+                            onDeviceFound?.invoke(
+                                CastDevice(
+                                    id = deviceId(protocol, serviceInfo.serviceName),
+                                    name = friendlyName,
+                                    protocol = protocol,
+                                    host = resolvedHost,
+                                    port = serviceInfo.port,
+                                ),
+                            )
+                        }
                         finishResolution(this)
                     }
                 }
@@ -223,6 +229,27 @@ class AndroidMdnsCastDiscovery(
             )
             finishResolution(listener)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun preferredCastHostAddress(serviceInfo: NsdServiceInfo): String? {
+        val addresses =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                serviceInfo.hostAddresses.ifEmpty { listOfNotNull(serviceInfo.host) }
+            } else {
+                listOfNotNull(serviceInfo.host)
+            }
+        val preferred =
+            addresses
+                .filterNot { it.isAnyLocalAddress || it.isLoopbackAddress || it.isMulticastAddress }
+                .minByOrNull { address ->
+                    when {
+                        address is Inet4Address -> 0
+                        !address.isLinkLocalAddress -> 1
+                        else -> 2
+                    }
+                }
+        return preferred?.hostAddress?.takeIf(String::isNotBlank)
     }
 
     private fun finishResolution(listener: NsdManager.ResolveListener) {

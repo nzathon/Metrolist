@@ -116,6 +116,23 @@ fun ConnectedDevicesContent(
                 Icon(MetrolistIcons.Outlined.Close, stringResource(Res.string.close))
             }
         }
+        castState.error
+            ?.takeIf {
+                Settings.shared.castEnabled
+            }?.let { error ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        stringResource(error.stringResource),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
         if (empty) {
             Column(
                 Modifier.fillMaxWidth().padding(vertical = 20.dp),
@@ -209,10 +226,6 @@ fun ConnectedDevicesContent(
                 }
             }
         }
-        castState.error
-            ?.takeIf {
-                Settings.shared.castEnabled
-            }?.let { Text(stringResource(it.stringResource), color = MaterialTheme.colorScheme.error) }
         if (syncState.error != null || syncState.controllerIds.isNotEmpty()) DeviceConnectPlaybackStatus(syncState)
         if (deviceState != null) {
             val pairedDevices = deviceState.pairedDevices
