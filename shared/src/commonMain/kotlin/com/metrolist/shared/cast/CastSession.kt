@@ -4,6 +4,36 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.playback.MusicQueueEntry
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class CastWebLyricsWord(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val hasTrailingSpace: Boolean = true,
+    val isBackground: Boolean = false,
+)
+
+@Serializable
+data class CastWebLyricsLine(
+    val startMs: Long,
+    val endMs: Long? = null,
+    val text: String,
+    val words: List<CastWebLyricsWord> = emptyList(),
+    val romanizedText: String? = null,
+    val translatedText: String? = null,
+    val backgroundText: String? = null,
+    val isBackground: Boolean = false,
+)
+
+@Serializable
+data class CastWebLyricsPayload(
+    val offsetMs: Int = 0,
+    val hasSyncedLyrics: Boolean = false,
+    val hasWordSync: Boolean = false,
+    val lines: List<CastWebLyricsLine> = emptyList(),
+)
 
 data class CastMedia(
     val title: String,
@@ -13,6 +43,7 @@ data class CastMedia(
     val artist: String? = null,
     val album: String? = null,
     val queueEntry: MusicQueueEntry? = null,
+    val webLyrics: CastWebLyricsPayload? = null,
 ) {
     constructor(
         song: SongItem,
@@ -20,6 +51,7 @@ data class CastMedia(
         resource: PlaybackResource,
         durationMs: Long,
         queueEntry: MusicQueueEntry? = null,
+        webLyrics: CastWebLyricsPayload? = null,
     ) : this(
         song.title,
         artworkUrl,
@@ -32,6 +64,7 @@ data class CastMedia(
         song.artists.joinToString(", ") { it.name }.takeIf(String::isNotBlank),
         song.album?.name,
         queueEntry,
+        webLyrics,
     )
 }
 
@@ -50,7 +83,6 @@ internal interface CastSession {
     fun close()
 
     val state: StateFlow<CastSessionState>
-
     val lastFailureReason: String?
         get() = null
 

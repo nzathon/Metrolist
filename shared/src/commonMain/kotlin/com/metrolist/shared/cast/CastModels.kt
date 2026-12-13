@@ -10,6 +10,19 @@ enum class CastProtocol {
     SONOS,
 }
 
+enum class GoogleCastMode(
+    val storageValue: String,
+) {
+    AUDIO_ONLY("audio_only"),
+    LYRICS_VIDEO("lyrics_video"),
+    WEB_LYRICS("web_lyrics"),
+    ;
+
+    companion object {
+        fun fromStorage(value: String?): GoogleCastMode? = entries.firstOrNull { it.storageValue == value }
+    }
+}
+
 data class CastDevice(
     val id: String,
     val name: String,

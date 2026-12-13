@@ -5929,4 +5929,11 @@
     <string name="cast_option_lyrics_suffix">%1$s (Lyrics)</string>
     <string name="cast_mode_audio_only">Audio only</string>
     <string name="cast_mode_lyrics_video">Synced lyrics video</string>
+    <string name="cast_option_web_lyrics_suffix">%1$s (Web Lyrics)</string>
+    <string name="cast_mode_web_lyrics">Live web lyrics (low latency)</string>
+    <string name="cast_google_cast_mode">Google Cast mode</string>
+    <string name="cast_google_cast_mode_description">Choose between audio only, rendered lyrics video, or the low-latency live web lyrics receiver</string>
+    <string name="cast_web_receiver_app_id">Web receiver App ID (optional)</string>
+    <string name="cast_web_receiver_app_id_description">Leave blank to use the free built-in DashCast receiver (84912283) without Cast Developer Console registration, or enter a custom receiver App ID</string>
+    <string name="cast_web_receiver_app_id_placeholder">84912283</string>
 </resources>

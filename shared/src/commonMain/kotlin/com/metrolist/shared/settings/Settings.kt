@@ -69,7 +69,10 @@ import com.metrolist.shared.constants.CarLightsEnabledKey
 import com.metrolist.shared.constants.CarLightsRearRoleKey
 import com.metrolist.shared.constants.CarLightsVividKey
 import com.metrolist.shared.constants.CastEnabledKey
+import com.metrolist.shared.cast.GoogleCastMode
+import com.metrolist.shared.constants.CastGoogleCastModeKey
 import com.metrolist.shared.constants.CastLyricsVideoEnabledKey
+import com.metrolist.shared.constants.CastWebReceiverAppIdKey
 import com.metrolist.shared.constants.CastVolumeStepKey
 import com.metrolist.shared.constants.ClassicRecommendationsKey
 import com.metrolist.shared.constants.CollectionCoversKey
@@ -437,6 +440,16 @@ class Settings(
     var playerThumbnailStyle by preference(PlayerThumbnailStyle.COMPACT)
     var castEnabled by preference(CastEnabledKey, true)
     var castLyricsVideoEnabled by preference(CastLyricsVideoEnabledKey, true)
+    private var castGoogleCastModeRaw by preference(CastGoogleCastModeKey, "")
+    var castGoogleCastMode: GoogleCastMode
+        get() =
+            GoogleCastMode.fromStorage(castGoogleCastModeRaw)
+                ?: if (castLyricsVideoEnabled) GoogleCastMode.LYRICS_VIDEO else GoogleCastMode.AUDIO_ONLY
+        set(value) {
+            castGoogleCastModeRaw = value.storageValue
+            castLyricsVideoEnabled = value == GoogleCastMode.LYRICS_VIDEO
+        }
+    var castWebReceiverAppId by preference(CastWebReceiverAppIdKey, "")
     var castVolumeStep by preference(CastVolumeStepKey, 5)
     var showPlayerCastButton by preference(ShowPlayerCastButtonKey, true)
     var showPlayerVideoButton by preference(ShowPlayerVideoButtonKey, true)

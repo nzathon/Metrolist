@@ -15,7 +15,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
@@ -117,6 +130,43 @@ internal class CastProxyServer(
         @Volatile var requested = false
     }
 
+    data class WebReceiverReport(
+        val mediaGeneration: Long,
+        val positionMs: Long,
+        val durationMs: Long,
+        val isPlaying: Boolean,
+        val isBuffering: Boolean,
+        val hasEnded: Boolean,
+        val error: String?,
+        val reportedAtMs: Long,
+    )
+
+    private data class WebReceiverSnapshot(
+        val gen: Long = 0L,
+        val mediaGeneration: Long = 0L,
+        val cmdSeq: Long = 0L,
+        val command: String? = null,
+        val seekPositionMs: Long = 0L,
+        val autoplay: Boolean = false,
+        val positionMs: Long = 0L,
+        val audioUrl: String = "",
+        val title: String = "",
+        val artist: String? = null,
+        val album: String? = null,
+        val artworkUrl: String? = null,
+        val durationMs: Long = 0L,
+        val lyrics: CastWebLyricsPayload = CastWebLyricsPayload(),
+    )
+
+    private val webReceiverToken = ByteArray(24).also(SecureRandom()::nextBytes).let(Base64.getUrlEncoder().withoutPadding()::encodeToString)
+    private val webStateLock = Any()
+    private var webSnapshot = WebReceiverSnapshot()
+    private val _webReceiverAttached = MutableStateFlow(false)
+    val webReceiverAttached: StateFlow<Boolean> = _webReceiverAttached.asStateFlow()
+    private val _webReceiverReports = MutableStateFlow<WebReceiverReport?>(null)
+    val webReceiverReports: StateFlow<WebReceiverReport?> = _webReceiverReports.asStateFlow()
+    @Volatile private var lastWebReportAtMs = 0L
+
     @Volatile private var currentStream = Stream(media)
     private val streams = ConcurrentHashMap<String, Stream>().apply { put(currentStream.token, currentStream) }
     private val server =
@@ -179,6 +229,65 @@ internal class CastProxyServer(
 
     fun mediaUrl(): String = mediaUrl(currentStream)
 
+    fun webReceiverUrl(): String {
+        val rawHost = requireNotNull(localAddress.hostAddress).substringBefore('%')
+        val host = if (rawHost.contains(':')) "[$rawHost]" else rawHost
+        return "http://$host:$port/receiver/$webReceiverToken/index.html"
+    }
+
+    fun updateWebReceiverMedia(
+        audioUrl: String,
+        media: CastMedia,
+        positionMs: Long,
+        autoplay: Boolean,
+        mediaGeneration: Long,
+    ) {
+        val relativeAudio = runCatching { URI(audioUrl).rawPath }.getOrNull()?.takeIf { it.isNotBlank() } ?: audioUrl
+        synchronized(webStateLock) {
+            webSnapshot =
+                webSnapshot.copy(
+                    gen = webSnapshot.gen + 1L,
+                    mediaGeneration = mediaGeneration,
+                    command = null,
+                    seekPositionMs = 0L,
+                    autoplay = autoplay,
+                    positionMs = positionMs.coerceAtLeast(0L),
+                    audioUrl = relativeAudio,
+                    title = media.title,
+                    artist = media.artist,
+                    album = media.album,
+                    artworkUrl = media.artworkUrl,
+                    durationMs = media.durationMs.coerceAtLeast(0L),
+                    lyrics = media.webLyrics ?: CastWebLyricsPayload(),
+                )
+        }
+    }
+
+    fun issueWebReceiverCommand(
+        command: String,
+        seekPositionMs: Long = 0L,
+    ) {
+        synchronized(webStateLock) {
+            webSnapshot =
+                webSnapshot.copy(
+                    cmdSeq = webSnapshot.cmdSeq + 1L,
+                    command = command,
+                    seekPositionMs = seekPositionMs.coerceAtLeast(0L),
+                    autoplay =
+                        when (command) {
+                            "PLAY" -> true
+                            "PAUSE" -> false
+                            else -> webSnapshot.autoplay
+                        },
+                )
+        }
+    }
+
+    fun lastWebReportAgeMs(): Long {
+        val last = lastWebReportAtMs
+        return if (last <= 0L) Long.MAX_VALUE else (System.currentTimeMillis() - last).coerceAtLeast(0L)
+    }
+
     fun stageMedia(media: CastMedia): String {
         val stream = Stream(media)
         streams[stream.token] = stream
@@ -224,7 +333,23 @@ internal class CastProxyServer(
             val requestLine = readAsciiLine(input, 8_192) ?: return
             val parts = requestLine.split(' ')
             val method = parts.getOrNull(0)
-            val path = parts.getOrNull(1)?.substringBefore('?')
+            val rawTarget = parts.getOrNull(1)
+            val path = rawTarget?.substringBefore('?')
+            val query = rawTarget?.substringAfter('?', missingDelimiterValue = "")
+            val receiverPrefix = "/receiver/$webReceiverToken/"
+            if (path != null && path.startsWith(receiverPrefix)) {
+                val subPath = path.removePrefix(receiverPrefix)
+                if (method == "OPTIONS") {
+                    writeCorsPreflight(it)
+                    return
+                }
+                val headers = readRequestHeaders(input, requestLine.length) ?: run {
+                    writeError(it, 431, "Request Header Fields Too Large")
+                    return
+                }
+                handleWebReceiverRequest(it, input, method, subPath, query.orEmpty(), headers)
+                return
+            }
             val stream =
                 path
                     ?.takeIf { it.startsWith("/media/") }
@@ -516,14 +641,202 @@ internal class CastProxyServer(
             buildString {
                 append("HTTP/1.1 204 No Content\r\n")
                 append("Access-Control-Allow-Origin: *\r\n")
-                append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
-                append("Access-Control-Allow-Headers: Range\r\n")
+                append("Access-Control-Allow-Methods: GET, POST, HEAD, OPTIONS\r\n")
+                append("Access-Control-Allow-Headers: Range, Content-Type\r\n")
                 append("Access-Control-Max-Age: 86400\r\n")
                 append("Content-Length: 0\r\n")
                 append("Connection: close\r\n")
                 append("\r\n")
             }
         output.write(headers.toByteArray(Charsets.US_ASCII))
+        output.flush()
+    }
+
+    private fun readRequestHeaders(
+        input: BufferedInputStream,
+        initialLength: Int,
+    ): Map<String, String>? {
+        val headers = linkedMapOf<String, String>()
+        var totalHeaderBytes = initialLength
+        while (true) {
+            val line = readAsciiLine(input, 8_192) ?: return null
+            totalHeaderBytes += line.length
+            if (totalHeaderBytes > 32_768) return null
+            if (line.isEmpty()) break
+            val separator = line.indexOf(':')
+            if (separator > 0) headers[line.substring(0, separator).trim().lowercase()] = line.substring(separator + 1).trim()
+        }
+        return headers
+    }
+
+    private fun handleWebReceiverRequest(
+        socket: Socket,
+        input: BufferedInputStream,
+        method: String?,
+        subPath: String,
+        query: String,
+        headers: Map<String, String>,
+    ) {
+        when {
+            (method == "GET" || method == "HEAD") && subPath == "index.html" -> {
+                _webReceiverAttached.value = true
+                val body = CastWebLyricsReceiverHtml.render(webReceiverToken).toByteArray(Charsets.UTF_8)
+                writeBytesResponse(socket, "text/html; charset=utf-8", body, sendBody = method == "GET")
+            }
+            (method == "GET" || method == "HEAD") && subPath == "state" -> {
+                _webReceiverAttached.value = true
+                val params = parseQueryParams(query)
+                val clientGen = params["gen"]?.toLongOrNull()
+                val clientCmd = params["cmd"]?.toLongOrNull()
+                val snapshot = synchronized(webStateLock) { webSnapshot }
+                val jsonText =
+                    if (clientGen != null && clientCmd != null && clientGen == snapshot.gen && clientCmd == snapshot.cmdSeq) {
+                        """{"unchanged":true}"""
+                    } else {
+                        serializeWebSnapshot(snapshot)
+                    }
+                writeBytesResponse(
+                    socket,
+                    "application/json; charset=utf-8",
+                    jsonText.toByteArray(Charsets.UTF_8),
+                    sendBody = method == "GET",
+                )
+            }
+            method == "POST" && subPath == "report" -> {
+                val contentLength = headers["content-length"]?.toIntOrNull()
+                if (contentLength == null || contentLength !in 1..8_192) {
+                    writeError(socket, 400, "Bad Request")
+                    return
+                }
+                val bodyBytes = readFixedBody(input, contentLength) ?: run {
+                    writeError(socket, 400, "Bad Request")
+                    return
+                }
+                val parsed = runCatching { Json.parseToJsonElement(bodyBytes.toString(Charsets.UTF_8)).jsonObject }.getOrNull()
+                if (parsed != null) {
+                    val now = System.currentTimeMillis()
+                    lastWebReportAtMs = now
+                    _webReceiverReports.value =
+                        WebReceiverReport(
+                            mediaGeneration = parsed["mediaGeneration"]?.jsonPrimitive?.longOrNull ?: 0L,
+                            positionMs = parsed["positionMs"]?.jsonPrimitive?.longOrNull ?: 0L,
+                            durationMs = parsed["durationMs"]?.jsonPrimitive?.longOrNull ?: 0L,
+                            isPlaying = parsed["isPlaying"]?.jsonPrimitive?.booleanOrNull ?: false,
+                            isBuffering = parsed["isBuffering"]?.jsonPrimitive?.booleanOrNull ?: false,
+                            hasEnded = parsed["hasEnded"]?.jsonPrimitive?.booleanOrNull ?: false,
+                            error = parsed["error"]?.jsonPrimitive?.contentOrNull,
+                            reportedAtMs = now,
+                        )
+                }
+                val output = downstreamSink(socket)
+                output.write("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                output.flush()
+            }
+            else -> {
+                writeError(socket, 404, "Not Found")
+            }
+        }
+    }
+
+    private fun readFixedBody(
+        input: BufferedInputStream,
+        length: Int,
+    ): ByteArray? {
+        val out = ByteArray(length)
+        var offset = 0
+        while (offset < length) {
+            val read = input.read(out, offset, length - offset)
+            if (read < 0) return null
+            offset += read
+        }
+        return out
+    }
+
+    private fun parseQueryParams(query: String): Map<String, String> {
+        if (query.isBlank()) return emptyMap()
+        return query
+            .split('&')
+            .mapNotNull { pair ->
+                val idx = pair.indexOf('=')
+                if (idx <= 0) null else pair.substring(0, idx) to pair.substring(idx + 1)
+            }.toMap()
+    }
+
+    private fun serializeWebSnapshot(snapshot: WebReceiverSnapshot): String =
+        buildJsonObject {
+            put("gen", snapshot.gen)
+            put("mediaGeneration", snapshot.mediaGeneration)
+            put("cmdSeq", snapshot.cmdSeq)
+            snapshot.command?.let { put("command", it) }
+            put("seekPositionMs", snapshot.seekPositionMs)
+            put("autoplay", snapshot.autoplay)
+            put("positionMs", snapshot.positionMs)
+            put("audioUrl", snapshot.audioUrl)
+            put("title", snapshot.title)
+            snapshot.artist?.let { put("artist", it) }
+            snapshot.album?.let { put("album", it) }
+            snapshot.artworkUrl?.let { put("artworkUrl", it) }
+            put("durationMs", snapshot.durationMs)
+            put(
+                "lyrics",
+                buildJsonObject {
+                    put("offsetMs", snapshot.lyrics.offsetMs)
+                    put("hasSyncedLyrics", snapshot.lyrics.hasSyncedLyrics)
+                    put("hasWordSync", snapshot.lyrics.hasWordSync)
+                    put(
+                        "lines",
+                        buildJsonArray {
+                            for (line in snapshot.lyrics.lines) {
+                                add(
+                                    buildJsonObject {
+                                        put("startMs", line.startMs)
+                                        line.endMs?.let { put("endMs", it) }
+                                        put("text", line.text)
+                                        line.romanizedText?.let { put("romanizedText", it) }
+                                        line.translatedText?.let { put("translatedText", it) }
+                                        line.backgroundText?.let { put("backgroundText", it) }
+                                        put("isBackground", line.isBackground)
+                                        put(
+                                            "words",
+                                            JsonArray(
+                                                line.words.map { w ->
+                                                    buildJsonObject {
+                                                        put("text", w.text)
+                                                        put("startMs", w.startMs)
+                                                        put("endMs", w.endMs)
+                                                        put("hasTrailingSpace", w.hasTrailingSpace)
+                                                        put("isBackground", w.isBackground)
+                                                    }
+                                                },
+                                            ),
+                                        )
+                                    },
+                                )
+                            }
+                        },
+                    )
+                },
+            )
+        }.toString()
+
+    private fun writeBytesResponse(
+        socket: Socket,
+        contentType: String,
+        body: ByteArray,
+        sendBody: Boolean,
+    ) {
+        val output = downstreamSink(socket)
+        val headers =
+            buildString {
+                append("HTTP/1.1 200 OK\r\n")
+                append("Content-Type: $contentType\r\n")
+                append("Content-Length: ${body.size}\r\n")
+                append("Cache-Control: no-store\r\n")
+                append("Access-Control-Allow-Origin: *\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+        output.write(headers.toByteArray(Charsets.US_ASCII))
+        if (sendBody) output.write(body)
         output.flush()
     }
 

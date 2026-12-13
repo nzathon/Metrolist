@@ -94,6 +94,11 @@ import com.metrolist.shared.cast.CastError
 import com.metrolist.shared.cast.CastMedia
 import com.metrolist.shared.cast.CastProtocol
 import com.metrolist.shared.cast.CastState
+import com.metrolist.shared.cast.CastWebLyricsLine
+import com.metrolist.shared.cast.CastWebLyricsPayload
+import com.metrolist.shared.cast.CastWebLyricsWord
+import com.metrolist.shared.cast.GoogleCastMode
+import kotlin.math.roundToLong
 import com.metrolist.shared.cast.JvmCastManager
 import com.metrolist.shared.cast.createCastTemporaryFile
 import com.metrolist.shared.cast.deleteCastTemporaryFile
@@ -1227,7 +1232,16 @@ class MusicService :
                 var resource: PlaybackResource? = null
                 var handedOff = false
                 try {
-                    val allowLyricsVideo = device.id != castVideoRejectedDeviceId
+                    val useWebLyrics =
+                        device.protocol == CastProtocol.GOOGLE_CAST &&
+                            Settings.shared.castGoogleCastMode == GoogleCastMode.WEB_LYRICS
+                    val allowLyricsVideo = !useWebLyrics && device.id != castVideoRejectedDeviceId
+                    val webLyricsDeferred =
+                        if (useWebLyrics) {
+                            async { maybeBuildWebLyricsPayload(song) }
+                        } else {
+                            null
+                        }
                     resource =
                         castStream(
                             song = song,
@@ -1238,10 +1252,12 @@ class MusicService :
                             },
                         )
                     if (!isCurrentHandoff()) {
+                        webLyricsDeferred?.cancel()
                         if (previousCastState == null) castManager.failConnecting()
                         return@launch
                     }
                     if (!canStartCast()) {
+                        webLyricsDeferred?.cancel()
                         if (previousCastState == null) {
                             castManager.failConnecting(CastError.LISTEN_TOGETHER_ACTIVE)
                         } else {
@@ -1251,6 +1267,7 @@ class MusicService :
                     }
                     val activeResource = resource
                     if (activeResource == null) {
+                        webLyricsDeferred?.cancel()
                         if (previousCastState == null) {
                             castManager.failConnecting(CastError.UNSUPPORTED_STREAM)
                         } else {
@@ -1258,6 +1275,7 @@ class MusicService :
                         }
                         return@launch
                     }
+                    val webLyricsPayload = webLyricsDeferred?.await()
                     val position = previousCastState?.positionMs ?: player.getRealtimePositionMs()
                     val playing = previousCastState?.isPlaying ?: player.isPlaying.value
                     val duration = previousCastState?.durationMs?.takeIf { it > 0L } ?: player.duration.value
@@ -1281,6 +1299,7 @@ class MusicService :
                                         player.queueState.value.let {
                                             it.entries.getOrNull(it.currentIndex)
                                         },
+                                        webLyrics = webLyricsPayload,
                                     ),
                                 positionMs = position,
                                 autoplay = playing,
@@ -1398,6 +1417,69 @@ class MusicService :
         } else {
             audioResource
         }
+    }
+
+    private suspend fun maybeBuildWebLyricsPayload(song: SongItem): CastWebLyricsPayload {
+        val artistQuery = song.artists.joinToString(", ") { it.name }.ifBlank { song.customArtist.orEmpty() }
+        val durationMs = song.duration?.takeIf { it > 0L }?.times(1_000L)
+        val lyricsResult =
+            withTimeoutOrNull(4_000L) {
+                runCatching {
+                    lyricsRepository.getLyrics(
+                        videoId = song.id,
+                        title = song.title,
+                        artist = artistQuery,
+                        duration = durationMs,
+                        album = song.album?.name,
+                    )
+                }.getOrNull()
+            } ?: return CastWebLyricsPayload()
+        val entries = LyricsUtils.parseLyrics(lyricsResult.lyrics)
+        if (entries.isEmpty() || !LyricsUtils.hasPlaybackTiming(entries)) {
+            return CastWebLyricsPayload()
+        }
+        val songOffsetMs = runCatching { lyricsRepository.getLyricsOffset(song.id) }.getOrDefault(0)
+        val totalOffsetMs = LyricsUtils.combinedLyricsOffsetMs(songOffsetMs, Settings.shared.globalLyricsOffsetMs)
+        val hasWordSync =
+            entries.any { entry ->
+                entry.words.orEmpty().any { !it.isBackground && !it.isLineTimed && it.endTime > it.startTime }
+            }
+        val lines =
+            entries.map { entry ->
+                val wordTimed = entry.words.orEmpty().any { !it.isLineTimed && it.endTime > it.startTime }
+                val mappedWords =
+                    if (wordTimed) {
+                        entry.words.orEmpty().map { w ->
+                            val startMs = (w.startTime * 1000.0).roundToLong().coerceAtLeast(0L)
+                            val endMs = (w.endTime * 1000.0).roundToLong().coerceAtLeast(startMs)
+                            CastWebLyricsWord(
+                                text = w.text,
+                                startMs = startMs,
+                                endMs = endMs,
+                                hasTrailingSpace = w.hasTrailingSpace,
+                                isBackground = w.isBackground,
+                            )
+                        }
+                    } else {
+                        emptyList()
+                    }
+                CastWebLyricsLine(
+                    startMs = entry.time.coerceAtLeast(0L),
+                    endMs = entry.endTime,
+                    text = entry.text,
+                    words = mappedWords,
+                    romanizedText = entry.romanizedText?.takeIf { it.isNotBlank() },
+                    translatedText = entry.translatedText?.takeIf { it.isNotBlank() },
+                    backgroundText = entry.backgroundText?.takeIf { it.isNotBlank() },
+                    isBackground = entry.isBackground,
+                )
+            }
+        return CastWebLyricsPayload(
+            offsetMs = totalOffsetMs,
+            hasSyncedLyrics = true,
+            hasWordSync = hasWordSync,
+            lines = lines,
+        )
     }
 
     private suspend fun maybeBuildLyricsVideoResource(
@@ -2567,7 +2649,16 @@ class MusicService :
             }
         if (!isCurrentRequest()) return false
         if (remoteState != null) {
-            val allowLyricsVideo = remoteState.device?.id != castVideoRejectedDeviceId
+            val useWebLyrics =
+                remoteState.device?.protocol == CastProtocol.GOOGLE_CAST &&
+                    (castManager.isWebLyricsSessionActive || Settings.shared.castGoogleCastMode == GoogleCastMode.WEB_LYRICS)
+            val allowLyricsVideo = !useWebLyrics && remoteState.device?.id != castVideoRejectedDeviceId
+            val webLyricsDeferred =
+                if (useWebLyrics) {
+                    serviceScope.async { maybeBuildWebLyricsPayload(request.song) }
+                } else {
+                    null
+                }
             val resource =
                 withQueueLoading(isPlaybackLoading = true) {
                     castStream(request.song, remoteState.device?.protocol, allowLyricsVideo = allowLyricsVideo)
@@ -2575,8 +2666,15 @@ class MusicService :
             var handedOff = false
             val replacementResult =
                 try {
-                    if (!isCurrentRequest()) return false
-                    if (resource == null) castManager.showError(CastError.UNSUPPORTED_STREAM)
+                    if (!isCurrentRequest()) {
+                        webLyricsDeferred?.cancel()
+                        return false
+                    }
+                    if (resource == null) {
+                        webLyricsDeferred?.cancel()
+                        castManager.showError(CastError.UNSUPPORTED_STREAM)
+                    }
+                    val webLyricsPayload = if (resource != null) webLyricsDeferred?.await() else null
                     val remoteAutoplay = remoteState.isPlaying || remoteState.hasEnded
                     routeCastQueueReplacement(
                         suppression = castDisconnectSuppression,
@@ -2595,6 +2693,7 @@ class MusicService :
                                             resource,
                                             player.duration.value,
                                             player.queueState.value.let { it.entries.getOrNull(it.currentIndex) },
+                                            webLyrics = webLyricsPayload,
                                         ),
                                     positionMs = targetPosition,
                                     autoplay = remoteAutoplay,

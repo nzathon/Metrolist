@@ -47,6 +47,7 @@ import com.metrolist.shared.cast.CastConnectionStatus
 import com.metrolist.shared.cast.CastDevice
 import com.metrolist.shared.cast.CastProtocol
 import com.metrolist.shared.cast.CastState
+import com.metrolist.shared.cast.GoogleCastMode
 import com.metrolist.shared.deviceconnect.DcSyncState
 import com.metrolist.shared.deviceconnect.DeviceConnectManager
 import com.metrolist.shared.deviceconnect.DeviceConnectPlaybackStatus
@@ -55,7 +56,9 @@ import com.metrolist.shared.generated.resources.app_name
 import com.metrolist.shared.generated.resources.available_devices
 import com.metrolist.shared.generated.resources.cast_mode_audio_only
 import com.metrolist.shared.generated.resources.cast_mode_lyrics_video
+import com.metrolist.shared.generated.resources.cast_mode_web_lyrics
 import com.metrolist.shared.generated.resources.cast_option_lyrics_suffix
+import com.metrolist.shared.generated.resources.cast_option_web_lyrics_suffix
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.connected_devices
 import com.metrolist.shared.generated.resources.device_connect_default_device
@@ -104,6 +107,7 @@ fun ConnectedDevicesContent(
     val connectingLabel = stringResource(Res.string.scrobble_connecting)
     val audioOnlyLabel = stringResource(Res.string.cast_mode_audio_only)
     val lyricsVideoLabel = stringResource(Res.string.cast_mode_lyrics_video)
+    val webLyricsLabel = stringResource(Res.string.cast_mode_web_lyrics)
     Column(
         modifier.fillMaxWidth().verticalScrollWithDrag(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -170,8 +174,15 @@ fun ConnectedDevicesContent(
                         val connectedSubtitle =
                             when {
                                 castState.status == CastConnectionStatus.CONNECTING -> connectingLabel
-                                showCastLyricsOption && device.protocol == CastProtocol.GOOGLE_CAST ->
-                                    "$baseProtocol · ${if (Settings.shared.castLyricsVideoEnabled) lyricsVideoLabel else audioOnlyLabel}"
+                                showCastLyricsOption && device.protocol == CastProtocol.GOOGLE_CAST -> {
+                                    val modeLabel =
+                                        when (Settings.shared.castGoogleCastMode) {
+                                            GoogleCastMode.AUDIO_ONLY -> audioOnlyLabel
+                                            GoogleCastMode.LYRICS_VIDEO -> lyricsVideoLabel
+                                            GoogleCastMode.WEB_LYRICS -> webLyricsLabel
+                                        }
+                                    "$baseProtocol · $modeLabel"
+                                }
                                 else -> baseProtocol
                             }
                         ConnectedDeviceRow(
@@ -216,7 +227,7 @@ fun ConnectedDevicesContent(
                                 device.name,
                                 "$protocolLabel · $audioOnlyLabel",
                                 device,
-                                enableLyrics = false,
+                                mode = GoogleCastMode.AUDIO_ONLY,
                             ),
                         )
                         castRows.add(
@@ -224,11 +235,19 @@ fun ConnectedDevicesContent(
                                 stringResource(Res.string.cast_option_lyrics_suffix, device.name),
                                 "$protocolLabel · $lyricsVideoLabel",
                                 device,
-                                enableLyrics = true,
+                                mode = GoogleCastMode.LYRICS_VIDEO,
+                            ),
+                        )
+                        castRows.add(
+                            CastOptionRow(
+                                stringResource(Res.string.cast_option_web_lyrics_suffix, device.name),
+                                "$protocolLabel · $webLyricsLabel",
+                                device,
+                                mode = GoogleCastMode.WEB_LYRICS,
                             ),
                         )
                     } else {
-                        castRows.add(CastOptionRow(device.name, protocolLabel, device, enableLyrics = null))
+                        castRows.add(CastOptionRow(device.name, protocolLabel, device, mode = null))
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -242,7 +261,7 @@ fun ConnectedDevicesContent(
                             count,
                             enabled = castState.status != CastConnectionStatus.CONNECTING,
                             onClick = {
-                                row.enableLyrics?.let { Settings.shared.castLyricsVideoEnabled = it }
+                                row.mode?.let { Settings.shared.castGoogleCastMode = it }
                                 onDeviceClick(row.device)
                             },
                         )
@@ -419,5 +438,5 @@ private data class CastOptionRow(
     val title: String,
     val subtitle: String,
     val device: CastDevice,
-    val enableLyrics: Boolean?,
+    val mode: GoogleCastMode?,
 )

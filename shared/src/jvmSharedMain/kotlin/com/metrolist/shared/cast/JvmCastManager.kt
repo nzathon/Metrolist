@@ -90,6 +90,9 @@ class JvmCastManager(
     @Volatile var lastFailureDetail: String? = null
         private set
 
+    val isWebLyricsSessionActive: Boolean
+        get() = session is GoogleCastWebLyricsSession
+
     private val enabledJob =
         scope.launch {
             snapshotFlow { settings.castEnabled }.collect { enabled ->
@@ -239,7 +242,19 @@ class JvmCastManager(
                             val nextSession: CastSession =
                                 when (device.protocol) {
                                     CastProtocol.FCAST -> FcastSession(scope, receiverAddress, device.port, appVersion)
-                                    CastProtocol.GOOGLE_CAST -> GoogleCastSession(scope, receiverAddress, device.port)
+                                    CastProtocol.GOOGLE_CAST ->
+                                        if (media.webLyrics != null) {
+                                            val customAppId = settings.castWebReceiverAppId.trim()
+                                            GoogleCastWebLyricsSession(
+                                                scope = scope,
+                                                host = requireNotNull(receiverAddress.hostAddress),
+                                                port = device.port,
+                                                proxy = nextProxy,
+                                                appId = customAppId.ifBlank { GoogleCastWebLyricsSession.DEFAULT_DASHCAST_APP_ID },
+                                            )
+                                        } else {
+                                            GoogleCastSession(scope, receiverAddress, device.port)
+                                        }
                                     CastProtocol.DLNA, CastProtocol.SONOS -> DlnaSession(scope, requireNotNull(device.endpoint))
                                 }
                             session = nextSession

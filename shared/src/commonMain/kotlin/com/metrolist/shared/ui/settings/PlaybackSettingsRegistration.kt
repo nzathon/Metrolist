@@ -15,6 +15,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
 import com.metrolist.shared.generated.resources.*
+import com.metrolist.shared.cast.GoogleCastMode
 import com.metrolist.shared.settings.KeepScreenOnMode
 import com.metrolist.shared.settings.LoudnessLevel
 import com.metrolist.shared.settings.ResumeOnOpenMode
@@ -68,14 +69,33 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 settings.castEnabled = it
             }
             if (host.platform == SettingsPlatform.ANDROID) {
-                switch(
-                    id = "castLyricsVideoEnabled",
-                    title = stringResource(Res.string.cast_lyrics_video),
-                    description = stringResource(Res.string.cast_lyrics_video_description),
-                    checked = settings.castLyricsVideoEnabled,
+                val googleCastModeChoices =
+                    listOf(
+                        SettingsChoice(GoogleCastMode.AUDIO_ONLY.storageValue, stringResource(Res.string.cast_mode_audio_only)),
+                        SettingsChoice(GoogleCastMode.LYRICS_VIDEO.storageValue, stringResource(Res.string.cast_mode_lyrics_video)),
+                        SettingsChoice(GoogleCastMode.WEB_LYRICS.storageValue, stringResource(Res.string.cast_mode_web_lyrics)),
+                    )
+                val selectedCastMode = settings.castGoogleCastMode
+                choice(
+                    id = "castGoogleCastMode",
+                    title = stringResource(Res.string.cast_google_cast_mode),
+                    description = stringResource(Res.string.cast_google_cast_mode_description),
+                    valueLabel = googleCastModeChoices.firstOrNull { it.id == selectedCastMode.storageValue }?.label,
+                    choices = googleCastModeChoices,
+                    selectedChoiceId = selectedCastMode.storageValue,
                     enabled = settings.castEnabled,
+                ) { choiceId ->
+                    GoogleCastMode.fromStorage(choiceId)?.let { settings.castGoogleCastMode = it }
+                }
+                text(
+                    id = "castWebReceiverAppId",
+                    title = stringResource(Res.string.cast_web_receiver_app_id),
+                    description = stringResource(Res.string.cast_web_receiver_app_id_description),
+                    value = settings.castWebReceiverAppId,
+                    placeholder = stringResource(Res.string.cast_web_receiver_app_id_placeholder),
+                    enabled = settings.castEnabled && selectedCastMode == GoogleCastMode.WEB_LYRICS,
                 ) {
-                    settings.castLyricsVideoEnabled = it
+                    settings.castWebReceiverAppId = it.trim()
                 }
                 inlineSlider(
                     id = "castVolumeStep",

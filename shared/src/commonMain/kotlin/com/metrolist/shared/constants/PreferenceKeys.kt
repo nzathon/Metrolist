@@ -29,6 +29,8 @@ val SleepTimerDefaultFadeOutKey = "sleepTimerDefaultFadeOut"
 
 val CastEnabledKey = "castEnabled"
 val CastLyricsVideoEnabledKey = "castLyricsVideoEnabled"
+val CastGoogleCastModeKey = "castGoogleCastMode"
+val CastWebReceiverAppIdKey = "castWebReceiverAppId"
 val CastVolumeStepKey = "castVolumeStep"
 val ShowPlayerCastButtonKey = "showPlayerCastButton"
 val ShowPlayerVideoButtonKey = "showPlayerVideoButton"
