@@ -17,9 +17,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -136,6 +138,12 @@ internal class GoogleCastSession(
     @Volatile
     private var closed = false
 
+    private val closedState = MutableStateFlow(false)
+
+    @Volatile
+    override var lastFailureReason: String? = null
+        private set
+
     @Volatile
     private var loading = false
 
@@ -196,7 +204,12 @@ internal class GoogleCastSession(
             } finally {
                 loading = false
             }
-        check(response.type() == "MEDIA_STATUS") { "Cast load rejected: ${response.type()}" }
+        if (response.type() != "MEDIA_STATUS") {
+            val detail = response["detailedErrorCode"]?.jsonPrimitive?.intOrNull
+            val reason = (response.type() ?: "UNKNOWN") + (detail?.let { ":$it" } ?: "")
+            if (lastFailureReason == null) lastFailureReason = reason
+            error("Cast load rejected: $reason")
+        }
         updateMediaStatus(response, loadedMediaGeneration = mediaGeneration)
         if (pollingJob == null) {
             pollingJob =
@@ -393,15 +406,28 @@ internal class GoogleCastSession(
                     content()
                 }
             send(namespace, destinationId, payload.toString())
-            withTimeoutOrNull(timeoutMs.milliseconds) {
-                messages
-                    .mapNotNull { (seq, message) ->
-                        message
-                            .payloadObject()
-                            ?.takeIf { it["requestId"]?.jsonPrimitive?.intOrNull == requestId }
-                            ?.let { seq to it }
-                    }.first()
-            } ?: throw IllegalStateException("Cast $type timed out after ${timeoutMs}ms")
+            val outcome =
+                withTimeoutOrNull(timeoutMs.milliseconds) {
+                    merge(
+                        messages.mapNotNull { (seq, message) ->
+                            message
+                                .payloadObject()
+                                ?.takeIf { it["requestId"]?.jsonPrimitive?.intOrNull == requestId }
+                                ?.let { Result.success(seq to it) }
+                        },
+                        closedState
+                            .filter { it }
+                            .map {
+                                Result.failure<Pair<Long, JsonObject>>(
+                                    IllegalStateException(lastFailureReason ?: "Cast $type connection closed"),
+                                )
+                            },
+                    ).first()
+                } ?: run {
+                    if (lastFailureReason == null) lastFailureReason = "${type}_TIMEOUT"
+                    throw IllegalStateException("Cast $type timed out after ${timeoutMs}ms")
+                }
+            outcome.getOrThrow()
         } finally {
             if (type == "LOAD" && currentLoadRequestId == requestId) currentLoadRequestId = null
         }
@@ -473,7 +499,14 @@ internal class GoogleCastSession(
                     "LOAD_FAILED", "LOAD_CANCELLED" -> {
                         // A superseded load can report failure after replacement playback has started.
                         val requestId = payload["requestId"]?.jsonPrimitive?.intOrNull
-                        if (requestId != null && requestId == currentLoadRequestId) close()
+                        if (requestId != null && requestId == currentLoadRequestId) {
+                            val detail = payload["detailedErrorCode"]?.jsonPrimitive?.intOrNull
+                            val reason = (payload.type() ?: "LOAD_FAILED") + (detail?.let { ":$it" } ?: "")
+                            if (lastFailureReason == null) lastFailureReason = reason
+                            messages.tryEmit(seq to message)
+                            close()
+                            continue
+                        }
                     }
                 }
                 messages.tryEmit(seq to message)
@@ -517,6 +550,12 @@ internal class GoogleCastSession(
         val playerState = status["playerState"]?.jsonPrimitive?.contentOrNull
         val idleReason = status["idleReason"]?.jsonPrimitive?.contentOrNull
         if (playerState == "IDLE" && idleReason == "ERROR") {
+            val detail =
+                status["extendedStatus"]?.jsonObject?.get("detailedErrorCode")?.jsonPrimitive?.intOrNull
+                    ?: status["detailedErrorCode"]?.jsonPrimitive?.intOrNull
+            if (loading && lastFailureReason == null) {
+                lastFailureReason = "IDLE_ERROR" + (detail?.let { ":$it" } ?: "")
+            }
             close()
             return@synchronized
         }
@@ -604,6 +643,7 @@ internal class GoogleCastSession(
         synchronized(stateLock) {
             if (closed) return@synchronized
             closed = true
+            closedState.value = true
             receiverAuthenticated.value = false
             pollingJob?.cancel()
             heartbeatJob?.cancel()
@@ -625,7 +665,7 @@ internal class GoogleCastSession(
         const val LAUNCH_TIMEOUT_MS = 18_000L
 
         // Receivers fetch and buffer the first segment before answering LOAD, which can take long on slow networks.
-        const val LOAD_TIMEOUT_MS = 25_000L
+        const val LOAD_TIMEOUT_MS = 35_000L
         const val HEARTBEAT_INTERVAL_MS = 5_000L
         const val POSITION_INTERVAL_MS = 1_000L
         const val STATUS_INTERVAL_MS = 15_000L

@@ -87,6 +87,9 @@ class JvmCastManager(
     private var proxy: CastProxyServer? = null
     private var mediaGeneration = 0L
 
+    @Volatile var lastFailureDetail: String? = null
+        private set
+
     private val enabledJob =
         scope.launch {
             snapshotFlow { settings.castEnabled }.collect { enabled ->
@@ -191,6 +194,7 @@ class JvmCastManager(
         reportFailureError: Boolean = true,
     ): Boolean {
         var proxyOwnsMedia = false
+        lastFailureDetail = null
         try {
             return operationLock.withLock {
                 if (!settings.castEnabled || !shouldCommit()) return@withLock false
@@ -277,6 +281,7 @@ class JvmCastManager(
                     disconnectLocked(stopRemote = false)
                     throw e
                 } catch (error: Exception) {
+                    lastFailureDetail = session?.lastFailureReason ?: error.message ?: error::class.simpleName
                     PlaybackEventLog.error(
                         PlaybackEventKind.NETWORK,
                         "Cast",

@@ -51,6 +51,9 @@ internal interface CastSession {
 
     val state: StateFlow<CastSessionState>
 
+    val lastFailureReason: String?
+        get() = null
+
     suspend fun load(
         mediaUrl: String,
         media: CastMedia,

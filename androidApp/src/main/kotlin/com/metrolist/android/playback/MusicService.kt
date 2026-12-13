@@ -117,6 +117,7 @@ import com.metrolist.shared.discord.resolveDiscordButtonLabel
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.cast_lyrics_video_no_synced_lyrics
 import com.metrolist.shared.generated.resources.cast_lyrics_video_rejected
+import com.metrolist.shared.generated.resources.cast_lyrics_video_rejected_reason
 import com.metrolist.shared.generated.resources.cast_lyrics_video_render_failed
 import com.metrolist.shared.generated.resources.playback_unable_to_play_queued_track
 import com.metrolist.shared.generated.resources.search_no_results
@@ -1157,8 +1158,14 @@ class MusicService :
 
     fun stopCastDiscovery() = castManager.stopDiscovery()
 
-    private suspend fun showResourceToast(resource: StringResource) {
-        val message = runCatching { getString(resource) }.getOrNull()?.takeIf(String::isNotBlank) ?: return
+    private suspend fun showResourceToast(
+        resource: StringResource,
+        vararg args: Any,
+    ) {
+        val message =
+            runCatching {
+                if (args.isEmpty()) getString(resource) else getString(resource, *args)
+            }.getOrNull()?.takeIf(String::isNotBlank) ?: return
         mainHandler.post {
             Toast.makeText(this@MusicService, message, Toast.LENGTH_LONG).show()
         }
@@ -1196,6 +1203,9 @@ class MusicService :
         val playbackInstanceId = player.currentPlaybackInstanceId
         val selectionGeneration = castSelectionGeneration.incrementAndGet()
         val previousCastState = castManager.state.value.takeIf { it.isConnected }
+        if (Settings.shared.castLyricsVideoEnabled && device.id == castVideoRejectedDeviceId) {
+            castVideoRejectedDeviceId = null
+        }
         castHandoffJob?.cancel()
         castPausedLocalPlayback = false
         if (previousCastState == null) {
@@ -1288,7 +1298,14 @@ class MusicService :
                     val finalConnected =
                         if (!connected && activeResource.mimeType == "video/mp4" && isCurrentHandoff() && canStartCast()) {
                             castVideoRejectedDeviceId = device.id
-                            serviceScope.launch { showResourceToast(Res.string.cast_lyrics_video_rejected) }
+                            val failureReason = castManager.lastFailureDetail?.take(48)?.takeIf { it.isNotBlank() }
+                            serviceScope.launch {
+                                if (failureReason != null) {
+                                    showResourceToast(Res.string.cast_lyrics_video_rejected_reason, failureReason)
+                                } else {
+                                    showResourceToast(Res.string.cast_lyrics_video_rejected)
+                                }
+                            }
                             val fallbackResource = castStream(song, device.protocol, allowLyricsVideo = false)
                             if (fallbackResource != null && isCurrentHandoff() && canStartCast()) {
                                 var fallbackHandedOff = false
@@ -1623,6 +1640,7 @@ class MusicService :
     }
 
     fun disconnectCast() {
+        castVideoRejectedDeviceId = null
         castSelectionGeneration.incrementAndGet()
         castHandoffJob?.cancel()
         serviceScope.launch {

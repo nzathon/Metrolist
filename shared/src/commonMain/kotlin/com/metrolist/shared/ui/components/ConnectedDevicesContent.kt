@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.cast.CastConnectionStatus
 import com.metrolist.shared.cast.CastDevice
+import com.metrolist.shared.cast.CastProtocol
 import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.deviceconnect.DcSyncState
 import com.metrolist.shared.deviceconnect.DeviceConnectManager
@@ -52,6 +53,9 @@ import com.metrolist.shared.deviceconnect.DeviceConnectPlaybackStatus
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.app_name
 import com.metrolist.shared.generated.resources.available_devices
+import com.metrolist.shared.generated.resources.cast_mode_audio_only
+import com.metrolist.shared.generated.resources.cast_mode_lyrics_video
+import com.metrolist.shared.generated.resources.cast_option_lyrics_suffix
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.connected_devices
 import com.metrolist.shared.generated.resources.device_connect_default_device
@@ -89,6 +93,7 @@ fun ConnectedDevicesContent(
     permissionRequired: Boolean = false,
     onOpenIntegrations: (() -> Unit)? = null,
     closeButtonModifier: Modifier = Modifier,
+    showCastLyricsOption: Boolean = false,
 ) {
     val activeCast = castState.device.takeIf { Settings.shared.castEnabled && castState.status != CastConnectionStatus.DISCONNECTED }
     val availableCast = devices.filter { Settings.shared.castEnabled && it.id != activeCast?.id }
@@ -97,6 +102,8 @@ fun ConnectedDevicesContent(
     val availablePeers = peers.filterNot { it.id == activePeer?.id }
     val empty = activeCast == null && activePeer == null && availableCast.isEmpty() && availablePeers.isEmpty()
     val connectingLabel = stringResource(Res.string.scrobble_connecting)
+    val audioOnlyLabel = stringResource(Res.string.cast_mode_audio_only)
+    val lyricsVideoLabel = stringResource(Res.string.cast_mode_lyrics_video)
     Column(
         modifier.fillMaxWidth().verticalScrollWithDrag(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -159,16 +166,17 @@ fun ConnectedDevicesContent(
                 val count = (if (activeCast != null) 1 else 0) + (if (activePeer != null) 1 else 0)
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     activeCast?.let { device ->
+                        val baseProtocol = protocolName(device.protocol)
+                        val connectedSubtitle =
+                            when {
+                                castState.status == CastConnectionStatus.CONNECTING -> connectingLabel
+                                showCastLyricsOption && device.protocol == CastProtocol.GOOGLE_CAST ->
+                                    "$baseProtocol · ${if (Settings.shared.castLyricsVideoEnabled) lyricsVideoLabel else audioOnlyLabel}"
+                                else -> baseProtocol
+                            }
                         ConnectedDeviceRow(
                             name = device.name,
-                            subtitle =
-                                if (castState.status ==
-                                    CastConnectionStatus.CONNECTING
-                                ) {
-                                    connectingLabel
-                                } else {
-                                    protocolName(device.protocol)
-                                },
+                            subtitle = connectedSubtitle,
                             icon = MetrolistIcons.Outlined.Cast,
                             index = 0,
                             count = count,
@@ -199,17 +207,44 @@ fun ConnectedDevicesContent(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             } else {
+                val castRows = mutableListOf<CastOptionRow>()
+                for (device in availableCast) {
+                    val protocolLabel = protocolName(device.protocol)
+                    if (showCastLyricsOption && device.protocol == CastProtocol.GOOGLE_CAST) {
+                        castRows.add(
+                            CastOptionRow(
+                                device.name,
+                                "$protocolLabel · $audioOnlyLabel",
+                                device,
+                                enableLyrics = false,
+                            ),
+                        )
+                        castRows.add(
+                            CastOptionRow(
+                                stringResource(Res.string.cast_option_lyrics_suffix, device.name),
+                                "$protocolLabel · $lyricsVideoLabel",
+                                device,
+                                enableLyrics = true,
+                            ),
+                        )
+                    } else {
+                        castRows.add(CastOptionRow(device.name, protocolLabel, device, enableLyrics = null))
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    val count = availableCast.size + availablePeers.size
-                    availableCast.forEachIndexed { index, device ->
+                    val count = castRows.size + availablePeers.size
+                    castRows.forEachIndexed { index, row ->
                         ConnectedDeviceRow(
-                            device.name,
-                            protocolName(device.protocol),
+                            row.title,
+                            row.subtitle,
                             MetrolistIcons.Outlined.Cast,
                             index,
                             count,
                             enabled = castState.status != CastConnectionStatus.CONNECTING,
-                            onClick = { onDeviceClick(device) },
+                            onClick = {
+                                row.enableLyrics?.let { Settings.shared.castLyricsVideoEnabled = it }
+                                onDeviceClick(row.device)
+                            },
                         )
                     }
                     availablePeers.forEachIndexed { index, peer ->
@@ -217,7 +252,7 @@ fun ConnectedDevicesContent(
                             peer.name,
                             stringResource(Res.string.app_name),
                             MetrolistIcons.Outlined.Devices,
-                            index + availableCast.size,
+                            index + castRows.size,
                             count,
                             enabled = !castState.isConnected && castState.status != CastConnectionStatus.CONNECTING,
                             onClick = { onTransferTo(peer.id) },
@@ -379,3 +414,10 @@ private fun ConnectedDeviceRow(
         }
     }
 }
+
+private data class CastOptionRow(
+    val title: String,
+    val subtitle: String,
+    val device: CastDevice,
+    val enableLyrics: Boolean?,
+)

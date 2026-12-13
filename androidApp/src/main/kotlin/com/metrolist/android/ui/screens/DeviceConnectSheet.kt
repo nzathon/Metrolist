@@ -101,6 +101,7 @@ fun PlayerDeviceConnectSheet(
             onClose = onDismissRequest,
             permissionRequired = !permissionGranted && requiredPermission != null,
             onOpenIntegrations = onNavigateToIntegrations,
+            showCastLyricsOption = true,
         )
     }
 }

@@ -231,6 +231,10 @@ internal class CastProxyServer(
                     ?.removePrefix("/media/")
                     ?.substringBefore('.')
                     ?.let(streams::get)
+            if (method == "OPTIONS" && stream != null) {
+                writeCorsPreflight(it)
+                return
+            }
             if ((method != "GET" && method != "HEAD") || stream == null) {
                 writeError(it, 404, "Not Found")
                 return
@@ -482,6 +486,7 @@ internal class CastProxyServer(
                 append("Content-Length: ${range.length}\r\n")
                 append("Accept-Ranges: bytes\r\n")
                 append("Access-Control-Allow-Origin: *\r\n")
+                append("Access-Control-Allow-Headers: Range\r\n")
                 append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges\r\n")
                 append("Connection: close\r\n")
                 append("transferMode.dlna.org: Streaming\r\n")
@@ -502,6 +507,23 @@ internal class CastProxyServer(
             "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$contentLength\r\nConnection: close\r\n\r\n"
                 .toByteArray(Charsets.US_ASCII),
         )
+        output.flush()
+    }
+
+    private fun writeCorsPreflight(socket: Socket) {
+        val output = downstreamSink(socket)
+        val headers =
+            buildString {
+                append("HTTP/1.1 204 No Content\r\n")
+                append("Access-Control-Allow-Origin: *\r\n")
+                append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
+                append("Access-Control-Allow-Headers: Range\r\n")
+                append("Access-Control-Max-Age: 86400\r\n")
+                append("Content-Length: 0\r\n")
+                append("Connection: close\r\n")
+                append("\r\n")
+            }
+        output.write(headers.toByteArray(Charsets.US_ASCII))
         output.flush()
     }
 

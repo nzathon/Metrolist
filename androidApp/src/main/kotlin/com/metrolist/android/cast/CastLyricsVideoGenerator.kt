@@ -14,6 +14,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
@@ -47,6 +48,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import timber.log.Timber
 import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -105,24 +108,40 @@ internal object CastLyricsVideoGenerator {
                 val callerContext = currentCoroutineContext()
                 callerContext.ensureActive()
                 artwork = fetchArtworkBitmap(song.previewThumbnailUrl, httpClient)
-                outputFile = createCastTemporaryFile(workDirectory, "video/mp4")
+                val rawMuxFile = File.createTempFile("cast-lyrics-mux-", ".mp4", workDirectory)
+                val finalOutput = createCastTemporaryFile(workDirectory, "video/mp4").also { outputFile = it }
 
                 val success =
-                    muxLyricsVideo(
-                        song = song,
-                        audioFile = audioFile,
-                        outputFile = outputFile,
-                        entries = entries,
-                        offsetMs = offsetMs,
-                        artwork = artwork,
-                    ) {
-                        callerContext.ensureActive()
+                    try {
+                        val muxed =
+                            muxLyricsVideo(
+                                song = song,
+                                audioFile = audioFile,
+                                outputFile = rawMuxFile,
+                                entries = entries,
+                                offsetMs = offsetMs,
+                                artwork = artwork,
+                            ) {
+                                callerContext.ensureActive()
+                            }
+                        if (!muxed || !rawMuxFile.isFile || rawMuxFile.length() <= 0L) {
+                            false
+                        } else if (!relocateMoovToFront(rawMuxFile, finalOutput)) {
+                            rawMuxFile.inputStream().use { input ->
+                                FileOutputStream(finalOutput).use { out -> input.copyTo(out) }
+                            }
+                            finalOutput.length() > 0L
+                        } else {
+                            finalOutput.length() > 0L
+                        }
+                    } finally {
+                        rawMuxFile.delete()
                     }
-                if (!success || !outputFile.isFile || outputFile.length() <= 0L) {
-                    deleteCastTemporaryFile(outputFile)
+                if (!success || !finalOutput.isFile || finalOutput.length() <= 0L) {
+                    deleteCastTemporaryFile(finalOutput)
                     return@withContext null
                 }
-                outputFile
+                finalOutput
             } catch (e: CancellationException) {
                 deleteCastTemporaryFile(outputFile)
                 throw e
@@ -232,16 +251,7 @@ internal object CastLyricsVideoGenerator {
             val muxerAudioTrack = activeMuxer.addTrack(selectedAudioFormat)
             var muxerVideoTrack = -1
 
-            val videoFormat =
-                MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, WIDTH, HEIGHT).apply {
-                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                    setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BITRATE)
-                    setInteger(MediaFormat.KEY_FRAME_RATE, ENCODER_FRAME_RATE)
-                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_INTERVAL_SEC)
-                }
-
-            val activeEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).also { encoder = it }
-            activeEncoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val activeEncoder = createConfiguredAvcEncoder().also { encoder = it }
             val activeInputSurface = activeEncoder.createInputSurface().also { inputSurface = it }
             val activeEgl = EglTextureRenderer(activeInputSurface).also { egl = it }
             activeEncoder.start()
@@ -250,12 +260,13 @@ internal object CastLyricsVideoGenerator {
             val audioBuffer = ByteBuffer.allocateDirect(256 * 1024)
             val audioBufferInfo = MediaCodec.BufferInfo()
             var audioEnded = false
+            var lastAudioPtsUs = 0L
 
             fun drainAudioUpTo(limitPtsUs: Long) {
                 if (!muxerStarted || audioEnded) return
                 while (true) {
                     val sampleTime = extractor.sampleTime
-                    if (sampleTime < 0L) {
+                    if (sampleTime == -1L) {
                         audioEnded = true
                         break
                     }
@@ -266,9 +277,11 @@ internal object CastLyricsVideoGenerator {
                         audioEnded = true
                         break
                     }
+                    val monotonicPtsUs = maxOf(sampleTime.coerceAtLeast(0L), lastAudioPtsUs)
+                    lastAudioPtsUs = monotonicPtsUs
                     audioBufferInfo.offset = 0
                     audioBufferInfo.size = sampleSize
-                    audioBufferInfo.presentationTimeUs = sampleTime
+                    audioBufferInfo.presentationTimeUs = monotonicPtsUs
                     audioBufferInfo.flags =
                         if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
                             MediaCodec.BUFFER_FLAG_KEY_FRAME
@@ -359,6 +372,214 @@ internal object CastLyricsVideoGenerator {
                 }
             val _ = runCatching { extractor.release() }
         }
+    }
+
+    private fun createConfiguredAvcEncoder(): MediaCodec {
+        val configs =
+            listOf(
+                Triple(FPS, true, true),
+                Triple(ENCODER_FRAME_RATE, true, true),
+                Triple(ENCODER_FRAME_RATE, true, false),
+                Triple(ENCODER_FRAME_RATE, false, false),
+            )
+        var lastError: Throwable? = null
+        for ((frameRate, useBaselineProfile, noBFrames) in configs) {
+            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val format =
+                MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, WIDTH, HEIGHT).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BITRATE)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_INTERVAL_SEC)
+                    if (useBaselineProfile) {
+                        setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+                        setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+                    }
+                    if (noBFrames && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                    }
+                }
+            try {
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                return codec
+            } catch (error: Throwable) {
+                lastError = error
+                val _ = runCatching { codec.release() }
+            }
+        }
+        throw checkNotNull(lastError)
+    }
+
+    private data class Mp4Box(
+        val type: String,
+        val offset: Long,
+        val size: Long,
+        val headerSize: Long,
+    )
+
+    private fun relocateMoovToFront(
+        sourceFile: File,
+        destinationFile: File,
+    ): Boolean {
+        val fileLength = sourceFile.length()
+        if (fileLength < 16L) return false
+        val boxes = ArrayList<Mp4Box>()
+        RandomAccessFile(sourceFile, "r").use { raf ->
+            var pos = 0L
+            val hdr = ByteArray(16)
+            while (pos + 8L <= fileLength) {
+                raf.seek(pos)
+                if (raf.read(hdr, 0, 8) != 8) return false
+                val size32 = readUInt32BE(hdr, 0)
+                val type = String(hdr, 4, 4, Charsets.US_ASCII)
+                var headerSize = 8L
+                val boxSize =
+                    when (size32) {
+                        1L -> {
+                            if (pos + 16L > fileLength) return false
+                            if (raf.read(hdr, 8, 8) != 8) return false
+                            headerSize = 16L
+                            readInt64BE(hdr, 8)
+                        }
+                        0L -> fileLength - pos
+                        else -> size32
+                    }
+                if (boxSize < headerSize || pos + boxSize > fileLength) return false
+                boxes.add(Mp4Box(type, pos, boxSize, headerSize))
+                pos += boxSize
+            }
+            if (pos != fileLength) return false
+
+            val moovIndex = boxes.indexOfFirst { it.type == "moov" }
+            val mdatIndices = boxes.indices.filter { boxes[it].type == "mdat" }
+            if (moovIndex < 0 || mdatIndices.size != 1) return false
+            val mdatIndex = mdatIndices[0]
+            if (moovIndex < mdatIndex) return false
+            val moov = boxes[moovIndex]
+            val mdat = boxes[mdatIndex]
+            if (moov.size > 32L * 1024L * 1024L) return false
+
+            val moovBytes = ByteArray(moov.size.toInt())
+            raf.seek(moov.offset)
+            raf.readFully(moovBytes)
+
+            val prefixBytes = boxes.subList(0, mdatIndex).sumOf { it.size }
+            val shift = (prefixBytes + moov.size) - mdat.offset
+            if (!patchMoovChunkOffsets(moovBytes, moov.headerSize.toInt(), moovBytes.size, shift)) {
+                return false
+            }
+
+            FileOutputStream(destinationFile).use { out ->
+                val buffer = ByteArray(64 * 1024)
+                for (i in 0 until mdatIndex) {
+                    copyRange(raf, boxes[i].offset, boxes[i].size, out, buffer)
+                }
+                out.write(moovBytes)
+                for (i in mdatIndex until boxes.size) {
+                    if (i != moovIndex) {
+                        copyRange(raf, boxes[i].offset, boxes[i].size, out, buffer)
+                    }
+                }
+            }
+        }
+        return destinationFile.length() == fileLength
+    }
+
+    private fun copyRange(
+        raf: RandomAccessFile,
+        offset: Long,
+        size: Long,
+        out: FileOutputStream,
+        buffer: ByteArray,
+    ) {
+        raf.seek(offset)
+        var remaining = size
+        while (remaining > 0L) {
+            val read = raf.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            if (read <= 0) throw IllegalStateException("Unexpected EOF copying MP4 box")
+            out.write(buffer, 0, read)
+            remaining -= read
+        }
+    }
+
+    private fun patchMoovChunkOffsets(
+        buf: ByteArray,
+        start: Int,
+        end: Int,
+        shift: Long,
+    ): Boolean {
+        var cursor = start
+        while (cursor + 8 <= end) {
+            val size32 = readUInt32BE(buf, cursor)
+            val type = String(buf, cursor + 4, 4, Charsets.US_ASCII)
+            var hdrSize = 8
+            val boxSize =
+                when (size32) {
+                    1L -> {
+                        if (cursor + 16 > end) return false
+                        hdrSize = 16
+                        readInt64BE(buf, cursor + 8)
+                    }
+                    0L -> (end - cursor).toLong()
+                    else -> size32
+                }
+            if (boxSize < hdrSize || cursor + boxSize > end) return false
+            val childEnd = (cursor + boxSize).toInt()
+            when (type) {
+                "moov", "trak", "mdia", "minf", "stbl" -> {
+                    if (!patchMoovChunkOffsets(buf, cursor + hdrSize, childEnd, shift)) return false
+                }
+                "stco" -> {
+                    val dataStart = cursor + hdrSize
+                    if (dataStart + 8 > childEnd) return false
+                    val count = readInt32BE(buf, dataStart + 4)
+                    if (count < 0 || dataStart + 8L + count.toLong() * 4L > childEnd) return false
+                    for (i in 0 until count) {
+                        val off = dataStart + 8 + i * 4
+                        val oldVal = readUInt32BE(buf, off)
+                        val newVal = oldVal + shift
+                        if (newVal !in 0L..0xFFFFFFFFL) return false
+                        writeInt32BE(buf, off, newVal.toInt())
+                    }
+                }
+                "co64" -> {
+                    val dataStart = cursor + hdrSize
+                    if (dataStart + 8 > childEnd) return false
+                    val count = readInt32BE(buf, dataStart + 4)
+                    if (count < 0 || dataStart + 8L + count.toLong() * 8L > childEnd) return false
+                    for (i in 0 until count) {
+                        val off = dataStart + 8 + i * 8
+                        val oldVal = readInt64BE(buf, off)
+                        writeInt64BE(buf, off, oldVal + shift)
+                    }
+                }
+            }
+            cursor = childEnd
+        }
+        return cursor == end
+    }
+
+    private fun readInt32BE(buf: ByteArray, off: Int): Int =
+        ((buf[off].toInt() and 0xFF) shl 24) or
+            ((buf[off + 1].toInt() and 0xFF) shl 16) or
+            ((buf[off + 2].toInt() and 0xFF) shl 8) or
+            (buf[off + 3].toInt() and 0xFF)
+
+    private fun readUInt32BE(buf: ByteArray, off: Int): Long = readInt32BE(buf, off).toLong() and 0xFFFFFFFFL
+
+    private fun readInt64BE(buf: ByteArray, off: Int): Long =
+        ((readUInt32BE(buf, off)) shl 32) or readUInt32BE(buf, off + 4)
+
+    private fun writeInt32BE(buf: ByteArray, off: Int, value: Int) {
+        buf[off] = (value ushr 24).toByte()
+        buf[off + 1] = (value ushr 16).toByte()
+        buf[off + 2] = (value ushr 8).toByte()
+        buf[off + 3] = value.toByte()
+    }
+
+    private fun writeInt64BE(buf: ByteArray, off: Int, value: Long) {
+        writeInt32BE(buf, off, (value ushr 32).toInt())
+        writeInt32BE(buf, off + 4, value.toInt())
     }
 
     private class LyricsFramePainter(

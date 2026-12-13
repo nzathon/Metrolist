@@ -5925,4 +5925,8 @@
     <string name="cast_lyrics_video_no_synced_lyrics">Casting audio only: no synced lyrics found for this song.</string>
     <string name="cast_lyrics_video_render_failed">Casting audio only: could not generate lyrics video.</string>
     <string name="cast_lyrics_video_rejected">TV rejected lyrics video, casting audio only.</string>
+    <string name="cast_lyrics_video_rejected_reason">TV rejected lyrics video (%1$s), casting audio only.</string>
+    <string name="cast_option_lyrics_suffix">%1$s (Lyrics)</string>
+    <string name="cast_mode_audio_only">Audio only</string>
+    <string name="cast_mode_lyrics_video">Synced lyrics video</string>
 </resources>
