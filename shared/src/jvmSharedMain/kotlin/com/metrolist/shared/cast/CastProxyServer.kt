@@ -10,6 +10,12 @@ import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.youtube.playback.PlaybackEventKind
 import com.metrolist.shared.youtube.playback.PlaybackEventLog
 import com.metrolist.shared.youtube.playback.PlaybackResource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
@@ -19,6 +25,7 @@ import okio.sink
 import java.io.BufferedInputStream
 import java.io.Closeable
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.InetAddress
@@ -36,6 +43,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.milliseconds
 
 internal fun runCastProxyWorker(
     isClosed: () -> Boolean = { false },
@@ -473,6 +481,8 @@ internal class CastProxyServer(
                 append("Content-Type: ${stream.contentType}\r\n")
                 append("Content-Length: ${range.length}\r\n")
                 append("Accept-Ranges: bytes\r\n")
+                append("Access-Control-Allow-Origin: *\r\n")
+                append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges\r\n")
                 append("Connection: close\r\n")
                 append("transferMode.dlna.org: Streaming\r\n")
                 append("contentFeatures.dlna.org: $DLNA_CONTENT_FEATURES\r\n")
@@ -566,6 +576,121 @@ internal fun probeCastContentLength(resource: PlaybackResource): Long? {
         response.header("Content-Length")?.toLongOrNull()?.takeIf { response.code == 200 && it > 0L }
     }
 }
+
+suspend fun downloadCastStreamToFile(
+    resource: PlaybackResource,
+    outputFile: File,
+    maxBytes: Long,
+): Boolean =
+    withContext(Dispatchers.IO) {
+        val local = resource.castLocalFile()
+        if (local != null) {
+            if (local.length() <= 0L || local.length() > maxBytes) return@withContext false
+            local.inputStream().use { input ->
+                outputFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            return@withContext outputFile.length() > 0L
+        }
+        val url = runCatching { validatedGoogleVideoUrl(resource.url) }.getOrNull() ?: return@withContext false
+        val totalLength = resource.contentLengthBytes?.takeIf { it > 0L }
+        if (totalLength != null && totalLength > maxBytes) return@withContext false
+
+        if (totalLength == null) {
+            val builder = Request.Builder().url(url).get()
+            resource.headers.forEach { (name, value) ->
+                if (!name.equals("Range", ignoreCase = true)) builder.header(name, value)
+            }
+            val call = castMediaHttpClient.newCall(builder.build())
+            return@withContext try {
+                call.execute().use { res ->
+                    if (!res.isSuccessful) return@use false
+                    val len = res.body.contentLength()
+                    if (len > maxBytes) return@use false
+                    res.body.byteStream().use { input ->
+                        FileOutputStream(outputFile).use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            var total = 0L
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                total += read
+                                if (total > maxBytes) return@use false
+                                output.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                    outputFile.length() > 0L
+                }
+            } catch (e: CancellationException) {
+                call.cancel()
+                throw e
+            } catch (_: IOException) {
+                false
+            }
+        }
+
+        val chunkSize = resource.rangeChunkSizeBytes.takeIf { it > 0L } ?: 1_048_576L
+        FileOutputStream(outputFile).use { output ->
+            val buffer = ByteArray(16 * 1024)
+            var position = 0L
+            var failures = 0
+            while (position < totalLength) {
+                currentCoroutineContext().ensureActive()
+                val requestEnd = minOf(totalLength - 1L, position + chunkSize - 1L)
+                val builder =
+                    Request
+                        .Builder()
+                        .url(url)
+                        .get()
+                        .header("Range", "bytes=$position-$requestEnd")
+                resource.headers.forEach { (name, value) ->
+                    if (!name.equals("Range", ignoreCase = true)) builder.header(name, value)
+                }
+                val call = castMediaHttpClient.newCall(builder.build())
+                val copied =
+                    try {
+                        call.execute().use { res ->
+                            val bodyLength = res.body.contentLength()
+                            val available =
+                                upstreamRangeLength(
+                                    res.code,
+                                    res.header("Content-Range"),
+                                    position,
+                                    requestEnd,
+                                    totalLength,
+                                    bodyLength,
+                                ) ?: return@use 0L
+                            val source = res.body.byteStream()
+                            var written = 0L
+                            while (written < available) {
+                                currentCoroutineContext().ensureActive()
+                                val count = source.read(buffer, 0, minOf(buffer.size.toLong(), available - written).toInt())
+                                if (count < 0) break
+                                if (count == 0) continue
+                                output.write(buffer, 0, count)
+                                written += count
+                            }
+                            written
+                        }
+                    } catch (e: CancellationException) {
+                        call.cancel()
+                        throw e
+                    } catch (_: IOException) {
+                        0L
+                    }
+                if (copied > 0L) {
+                    position += copied
+                    failures = 0
+                } else {
+                    failures++
+                    if (failures > MAX_UPSTREAM_RETRIES) return@withContext false
+                    delay((500L * failures).milliseconds)
+                }
+            }
+        }
+        outputFile.length() == totalLength
+    }
 
 internal fun validatedGoogleVideoUrl(value: String): String {
     val uri = URI(value)

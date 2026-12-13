@@ -188,6 +188,7 @@ class JvmCastManager(
         autoplay: Boolean,
         volume: Float,
         shouldCommit: () -> Boolean = { true },
+        reportFailureError: Boolean = true,
     ): Boolean {
         var proxyOwnsMedia = false
         try {
@@ -299,7 +300,7 @@ class JvmCastManager(
                                         } else {
                                             CastError.CONNECTION_FAILED
                                         }
-                                    ).takeIf { shouldCommit() },
+                                    ).takeIf { reportFailureError && shouldCommit() },
                                 mediaGeneration = nextMediaGeneration,
                             ),
                     )

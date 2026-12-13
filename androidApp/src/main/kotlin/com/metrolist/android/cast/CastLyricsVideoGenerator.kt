@@ -31,9 +31,12 @@ import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.cast.castLocalFile
 import com.metrolist.shared.cast.createCastTemporaryFile
 import com.metrolist.shared.cast.deleteCastTemporaryFile
+import com.metrolist.shared.cast.downloadCastStreamToFile
 import com.metrolist.shared.model.LyricsEntry
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.previewThumbnailUrl
+import com.metrolist.shared.youtube.playback.PlaybackEventKind
+import com.metrolist.shared.youtube.playback.PlaybackEventLog
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +47,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import timber.log.Timber
 import java.io.File
-import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -56,9 +58,10 @@ internal object CastLyricsVideoGenerator {
     private const val WIDTH = 848
     private const val HEIGHT = 480
     private const val FPS = 4
+    private const val ENCODER_FRAME_RATE = 15
     private const val FRAME_STEP_US = 1_000_000L / FPS
     private const val VIDEO_BITRATE = 400_000
-    private const val I_FRAME_INTERVAL_SEC = 2
+    private const val I_FRAME_INTERVAL_SEC = 1
     private const val DRAIN_TIMEOUT_US = 10_000L
     private const val MAX_AUDIO_BYTES = 48L * 1024L * 1024L
     private const val EGL_RECORDABLE_ANDROID = 0x3142
@@ -85,9 +88,18 @@ internal object CastLyricsVideoGenerator {
                     if (localSource != null) {
                         localSource
                     } else {
-                        downloadAudioToTemp(audioResource, workDirectory, httpClient)?.also {
+                        downloadAudioToTemp(audioResource, workDirectory)?.also {
                             downloadedAudio = it
-                        } ?: return@withContext null
+                        } ?: run {
+                            Timber.tag(TAG).w("Audio download for lyrics video returned null")
+                            PlaybackEventLog.error(
+                                PlaybackEventKind.NETWORK,
+                                TAG,
+                                "Audio download for lyrics video failed",
+                                IllegalStateException("downloadAudioToTemp returned null"),
+                            )
+                            return@withContext null
+                        }
                     }
 
                 val callerContext = currentCoroutineContext()
@@ -116,6 +128,7 @@ internal object CastLyricsVideoGenerator {
                 throw e
             } catch (error: Throwable) {
                 Timber.tag(TAG).w(error, "Failed to generate cast lyrics video")
+                PlaybackEventLog.error(PlaybackEventKind.STREAM, TAG, "Failed to generate cast lyrics video", error)
                 deleteCastTemporaryFile(outputFile)
                 null
             } finally {
@@ -127,50 +140,19 @@ internal object CastLyricsVideoGenerator {
     private suspend fun downloadAudioToTemp(
         resource: PlaybackResource,
         workDirectory: File,
-        httpClient: OkHttpClient,
     ): File? {
         val tempFile = File.createTempFile("cast-lyrics-src-", ".m4a", workDirectory)
-        val requestBuilder = Request.Builder().url(resource.url).get()
-        resource.headers.forEach { (key, value) -> requestBuilder.header(key, value) }
-        val call = httpClient.newCall(requestBuilder.build())
         return try {
-            val response = call.execute()
-            response.use { res ->
-                if (!res.isSuccessful) {
-                    tempFile.delete()
-                    return null
-                }
-                val body = res.body
-                val contentLength = body.contentLength()
-                if (contentLength > MAX_AUDIO_BYTES) {
-                    tempFile.delete()
-                    return null
-                }
-                body.byteStream().use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        var total = 0L
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            total += read
-                            if (total > MAX_AUDIO_BYTES) {
-                                tempFile.delete()
-                                return null
-                            }
-                            output.write(buffer, 0, read)
-                        }
-                    }
-                }
+            if (downloadCastStreamToFile(resource, tempFile, MAX_AUDIO_BYTES)) {
+                tempFile
+            } else {
+                tempFile.delete()
+                null
             }
-            tempFile
         } catch (e: CancellationException) {
-            call.cancel()
             tempFile.delete()
             throw e
         } catch (error: Exception) {
-            call.cancel()
             tempFile.delete()
             Timber.tag(TAG).w(error, "Audio download for lyrics mux failed")
             null
@@ -254,7 +236,7 @@ internal object CastLyricsVideoGenerator {
                 MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, WIDTH, HEIGHT).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BITRATE)
-                    setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, ENCODER_FRAME_RATE)
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_INTERVAL_SEC)
                 }
 
@@ -304,9 +286,10 @@ internal object CastLyricsVideoGenerator {
                 if (endOfStream) {
                     activeEncoder.signalEndOfInputStream()
                 }
+                val timeoutUs = if (endOfStream) DRAIN_TIMEOUT_US else 0L
                 var eosWaitAttempts = 0
                 while (true) {
-                    val status = activeEncoder.dequeueOutputBuffer(videoBufferInfo, DRAIN_TIMEOUT_US)
+                    val status = activeEncoder.dequeueOutputBuffer(videoBufferInfo, timeoutUs)
                     when {
                         status == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                             if (!endOfStream || ++eosWaitAttempts > 500) break

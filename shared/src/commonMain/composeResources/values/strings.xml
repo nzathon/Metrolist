@@ -5922,4 +5922,7 @@
     <string name="linux_audio_legacy_fallback">Metrolist uses PipeWire for audio on Linux. PipeWire is unavailable, so playback is using the legacy audio output. PulseAudio users can keep listening or switch to PipeWire.</string>
     <string name="cast_lyrics_video">Cast synced lyrics to TV</string>
     <string name="cast_lyrics_video_description">Render synced lyrics into a 480p video stream for Google Cast TVs</string>
+    <string name="cast_lyrics_video_no_synced_lyrics">Casting audio only: no synced lyrics found for this song.</string>
+    <string name="cast_lyrics_video_render_failed">Casting audio only: could not generate lyrics video.</string>
+    <string name="cast_lyrics_video_rejected">TV rejected lyrics video, casting audio only.</string>
 </resources>

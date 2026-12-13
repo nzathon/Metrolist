@@ -115,6 +115,9 @@ import com.metrolist.shared.discord.PresenceStatus
 import com.metrolist.shared.discord.discordPlaybackTimestamps
 import com.metrolist.shared.discord.resolveDiscordButtonLabel
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.cast_lyrics_video_no_synced_lyrics
+import com.metrolist.shared.generated.resources.cast_lyrics_video_rejected
+import com.metrolist.shared.generated.resources.cast_lyrics_video_render_failed
 import com.metrolist.shared.generated.resources.playback_unable_to_play_queued_track
 import com.metrolist.shared.generated.resources.search_no_results
 import com.metrolist.shared.model.RadioQueueChip
@@ -212,6 +215,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.koin.android.ext.android.inject
 import org.koin.core.component.KoinComponent
@@ -1153,12 +1157,14 @@ class MusicService :
 
     fun stopCastDiscovery() = castManager.stopDiscovery()
 
-    private suspend fun showCastErrorToast(error: CastError) {
-        val message = runCatching { getString(error.stringResource) }.getOrNull()?.takeIf(String::isNotBlank) ?: return
+    private suspend fun showResourceToast(resource: StringResource) {
+        val message = runCatching { getString(resource) }.getOrNull()?.takeIf(String::isNotBlank) ?: return
         mainHandler.post {
             Toast.makeText(this@MusicService, message, Toast.LENGTH_LONG).show()
         }
     }
+
+    private suspend fun showCastErrorToast(error: CastError) = showResourceToast(error.stringResource)
 
     private fun reportCastPreconditionError(error: CastError) {
         val alreadyError = castManager.state.value.error == error
@@ -1212,7 +1218,15 @@ class MusicService :
                 var handedOff = false
                 try {
                     val allowLyricsVideo = device.id != castVideoRejectedDeviceId
-                    resource = castStream(song, device.protocol, allowLyricsVideo = allowLyricsVideo)
+                    resource =
+                        castStream(
+                            song = song,
+                            protocol = device.protocol,
+                            allowLyricsVideo = allowLyricsVideo,
+                            onLyricsVideoFallback = { reason ->
+                                serviceScope.launch { showResourceToast(reason) }
+                            },
+                        )
                     if (!isCurrentHandoff()) {
                         if (previousCastState == null) castManager.failConnecting()
                         return@launch
@@ -1262,6 +1276,7 @@ class MusicService :
                                 autoplay = playing,
                                 volume = volume,
                                 shouldCommit = ::isCurrentHandoff,
+                                reportFailureError = activeResource.mimeType != "video/mp4",
                             )
                         } finally {
                             previousCastState?.let {
@@ -1273,6 +1288,7 @@ class MusicService :
                     val finalConnected =
                         if (!connected && activeResource.mimeType == "video/mp4" && isCurrentHandoff() && canStartCast()) {
                             castVideoRejectedDeviceId = device.id
+                            serviceScope.launch { showResourceToast(Res.string.cast_lyrics_video_rejected) }
                             val fallbackResource = castStream(song, device.protocol, allowLyricsVideo = false)
                             if (fallbackResource != null && isCurrentHandoff() && canStartCast()) {
                                 var fallbackHandedOff = false
@@ -1335,6 +1351,7 @@ class MusicService :
         song: SongItem,
         protocol: CastProtocol?,
         allowLyricsVideo: Boolean = true,
+        onLyricsVideoFallback: ((StringResource) -> Unit)? = null,
     ): PlaybackResource? {
         val workDirectory = File(cacheDir, "cast")
         val audioResource =
@@ -1357,7 +1374,7 @@ class MusicService :
             return audioResource
         }
 
-        val lyricsVideoResource = maybeBuildLyricsVideoResource(song, audioResource, workDirectory)
+        val lyricsVideoResource = maybeBuildLyricsVideoResource(song, audioResource, workDirectory, onLyricsVideoFallback)
         return if (lyricsVideoResource != null) {
             audioResource.discardCastTemporaryFile()
             lyricsVideoResource
@@ -1370,11 +1387,12 @@ class MusicService :
         song: SongItem,
         baseAudioResource: PlaybackResource,
         workDirectory: File,
+        onFallback: ((StringResource) -> Unit)? = null,
     ): PlaybackResource? {
         val artistQuery = song.artists.joinToString(", ") { it.name }.ifBlank { song.customArtist.orEmpty() }
         val durationMs = song.duration?.takeIf { it > 0L }?.times(1_000L)
         val lyricsResult =
-            withTimeoutOrNull(6_000L) {
+            withTimeoutOrNull(12_000L) {
                 runCatching {
                     lyricsRepository.getLyrics(
                         videoId = song.id,
@@ -1384,10 +1402,16 @@ class MusicService :
                         album = song.album?.name,
                     )
                 }.getOrNull()
-            } ?: return null
+            } ?: run {
+                onFallback?.invoke(Res.string.cast_lyrics_video_no_synced_lyrics)
+                return null
+            }
 
         val entries = LyricsUtils.parseLyrics(lyricsResult.lyrics)
-        if (!LyricsUtils.hasPlaybackTiming(entries)) return null
+        if (!LyricsUtils.hasPlaybackTiming(entries)) {
+            onFallback?.invoke(Res.string.cast_lyrics_video_no_synced_lyrics)
+            return null
+        }
 
         val songOffsetMs = runCatching { lyricsRepository.getLyricsOffset(song.id) }.getOrDefault(0)
         val totalOffsetMs = LyricsUtils.combinedLyricsOffsetMs(songOffsetMs, Settings.shared.globalLyricsOffsetMs)
@@ -1406,12 +1430,15 @@ class MusicService :
                     storedResources = { emptyList() },
                     resolver = streamResolver,
                 )
-            } ?: return null
+            } ?: run {
+                onFallback?.invoke(Res.string.cast_lyrics_video_render_failed)
+                return null
+            }
 
         val extraResource = aacAudioResource.takeIf { it !== baseAudioResource }
         return try {
             val mp4File =
-                withTimeoutOrNull(25_000L) {
+                withTimeoutOrNull(45_000L) {
                     CastLyricsVideoGenerator.generate(
                         song = song,
                         audioResource = aacAudioResource,
@@ -1420,7 +1447,10 @@ class MusicService :
                         workDirectory = workDirectory,
                         httpClient = sharedOkHttpClient,
                     )
-                } ?: return null
+                } ?: run {
+                    onFallback?.invoke(Res.string.cast_lyrics_video_render_failed)
+                    return null
+                }
             aacAudioResource.copy(
                 url = mp4File.absolutePath,
                 headers = emptyMap(),
