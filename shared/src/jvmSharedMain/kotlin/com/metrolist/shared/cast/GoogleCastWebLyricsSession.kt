@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +58,8 @@ internal class GoogleCastWebLyricsSession(
     private val messages = MutableSharedFlow<Pair<Long, CastWireMessage>>(replay = 16, extraBufferCapacity = 32)
     private val _state = MutableStateFlow(CastSessionState())
     override val state: StateFlow<CastSessionState> = _state.asStateFlow()
+    override val remoteActions: Flow<CastRemoteAction>
+        get() = proxy.remoteActions
     private val writeLock = Any()
     private val stateLock = Any()
 
@@ -140,6 +143,15 @@ internal class GoogleCastWebLyricsSession(
         currentTheme = theme
         if (!closed) {
             proxy.updateWebReceiverTheme(theme)
+        }
+    }
+
+    fun updateLyrics(
+        expectedMediaGeneration: Long,
+        lyrics: CastWebLyricsPayload,
+    ) {
+        if (!closed && mediaGeneration == expectedMediaGeneration) {
+            proxy.updateWebReceiverLyrics(expectedMediaGeneration, lyrics)
         }
     }
 
@@ -466,8 +478,8 @@ internal class GoogleCastWebLyricsSession(
             if (exitCheckJob == null) {
                 exitCheckJob =
                     scope.launch(Dispatchers.IO) {
-                        delay(2_200.milliseconds)
-                        if (!closed && proxy.lastWebReportAgeMs() > 2_000L) {
+                        delay(6_000.milliseconds)
+                        if (!closed && proxy.lastWebReportAgeMs() > 5_000L) {
                             close()
                         }
                     }
@@ -513,7 +525,7 @@ internal class GoogleCastWebLyricsSession(
         private const val HEARTBEAT_NAMESPACE = "urn:x-cast:com.google.cast.tp.heartbeat"
         private const val RECEIVER_NAMESPACE = "urn:x-cast:com.google.cast.receiver"
         private const val CONNECT_TIMEOUT_MS = 10_000
-        private const val READ_TIMEOUT_MS = 30_000
+        private const val READ_TIMEOUT_MS = 65_000
         private const val COMMAND_TIMEOUT_MS = 10_000L
         private const val LAUNCH_TIMEOUT_MS = 18_000L
         private const val ATTACH_TIMEOUT_MS = 15_000L

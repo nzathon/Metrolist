@@ -15,8 +15,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -147,6 +150,7 @@ internal class CastProxyServer(
         val mediaGeneration: Long = 0L,
         val cmdSeq: Long = 0L,
         val themeSeq: Long = 0L,
+        val lyricsSeq: Long = 0L,
         val theme: String = CastWebLyricsTheme.SPLIT.storageValue,
         val command: String? = null,
         val seekPositionMs: Long = 0L,
@@ -168,6 +172,8 @@ internal class CastProxyServer(
     val webReceiverAttached: StateFlow<Boolean> = _webReceiverAttached.asStateFlow()
     private val _webReceiverReports = MutableStateFlow<WebReceiverReport?>(null)
     val webReceiverReports: StateFlow<WebReceiverReport?> = _webReceiverReports.asStateFlow()
+    private val _remoteActions = MutableSharedFlow<CastRemoteAction>(extraBufferCapacity = 32)
+    val remoteActions: SharedFlow<CastRemoteAction> = _remoteActions.asSharedFlow()
     @Volatile private var lastWebReportAtMs = 0L
     @Volatile private var lastWebReport: WebReceiverReport? = null
 
@@ -256,6 +262,7 @@ internal class CastProxyServer(
                     gen = webSnapshot.gen + 1L,
                     mediaGeneration = mediaGeneration,
                     themeSeq = webSnapshot.themeSeq + 1L,
+                    lyricsSeq = webSnapshot.lyricsSeq + 1L,
                     theme = theme.storageValue,
                     command = null,
                     seekPositionMs = 0L,
@@ -279,6 +286,21 @@ internal class CastProxyServer(
                 webSnapshot.copy(
                     theme = theme.storageValue,
                     themeSeq = webSnapshot.themeSeq + 1L,
+                )
+        }
+    }
+
+    fun updateWebReceiverLyrics(
+        mediaGeneration: Long,
+        lyrics: CastWebLyricsPayload,
+    ) {
+        synchronized(webStateLock) {
+            if (webSnapshot.mediaGeneration != mediaGeneration) return
+            if (webSnapshot.lyrics == lyrics) return
+            webSnapshot =
+                webSnapshot.copy(
+                    lyrics = lyrics,
+                    lyricsSeq = webSnapshot.lyricsSeq + 1L,
                 )
         }
     }
@@ -712,18 +734,25 @@ internal class CastProxyServer(
                 val clientGen = params["gen"]?.toLongOrNull()
                 val clientCmd = params["cmd"]?.toLongOrNull()
                 val clientTheme = params["theme"]?.toLongOrNull()
+                val clientLyrics = params["lyrics"]?.toLongOrNull()
                 val snapshot = synchronized(webStateLock) { webSnapshot }
                 val jsonText =
                     when {
-                        isReadOnly && clientGen != null && clientGen == snapshot.gen ->
+                        isReadOnly &&
+                            clientGen != null &&
+                            clientGen == snapshot.gen &&
+                            clientLyrics != null &&
+                            clientLyrics == snapshot.lyricsSeq ->
                             serializeCompanionPlaybackState(snapshot)
                         !isReadOnly &&
                             clientGen != null &&
                             clientCmd != null &&
                             clientTheme != null &&
+                            clientLyrics != null &&
                             clientGen == snapshot.gen &&
                             clientCmd == snapshot.cmdSeq &&
-                            clientTheme == snapshot.themeSeq ->
+                            clientTheme == snapshot.themeSeq &&
+                            clientLyrics == snapshot.lyricsSeq ->
                             """{"unchanged":true}"""
                         else -> serializeWebSnapshot(snapshot)
                     }
@@ -761,6 +790,33 @@ internal class CastProxyServer(
                         )
                     lastWebReport = report
                     _webReceiverReports.value = report
+                }
+                val output = downstreamSink(socket)
+                output.write("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                output.flush()
+            }
+            method == "POST" && subPath == "control" -> {
+                val params = parseQueryParams(query)
+                val isReadOnly = params["readonly"] == "1" || params["mode"] == "view"
+                if (isReadOnly) {
+                    writeError(socket, 403, "Forbidden")
+                    return
+                }
+                val contentLength = headers["content-length"]?.toIntOrNull()
+                if (contentLength == null || contentLength !in 1..2_048) {
+                    writeError(socket, 400, "Bad Request")
+                    return
+                }
+                val bodyBytes = readFixedBody(input, contentLength) ?: run {
+                    writeError(socket, 400, "Bad Request")
+                    return
+                }
+                val parsed = runCatching { Json.parseToJsonElement(bodyBytes.toString(Charsets.UTF_8)).jsonObject }.getOrNull()
+                val actionName = parsed?.get("action")?.jsonPrimitive?.contentOrNull
+                val actionType = actionName?.let { runCatching { CastRemoteActionType.valueOf(it) }.getOrNull() }
+                if (actionType != null) {
+                    val positionMs = parsed["positionMs"]?.jsonPrimitive?.longOrNull ?: 0L
+                    _remoteActions.tryEmit(CastRemoteAction(actionType, positionMs))
                 }
                 val output = downstreamSink(socket)
                 output.write("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
@@ -838,6 +894,7 @@ internal class CastProxyServer(
             put("mediaGeneration", snapshot.mediaGeneration)
             put("cmdSeq", snapshot.cmdSeq)
             put("themeSeq", snapshot.themeSeq)
+            put("lyricsSeq", snapshot.lyricsSeq)
             put("theme", snapshot.theme)
             put("playback", buildPlaybackJson(snapshot))
             snapshot.command?.let { put("command", it) }

@@ -18,8 +18,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -78,10 +81,13 @@ class JvmCastManager(
     val devices: StateFlow<List<CastDevice>> = _devices.asStateFlow()
     private val _state = MutableStateFlow(CastState())
     val state: StateFlow<CastState> = _state.asStateFlow()
+    private val _remoteActions = MutableSharedFlow<CastRemoteAction>(extraBufferCapacity = 32)
+    val remoteActions: SharedFlow<CastRemoteAction> = _remoteActions.asSharedFlow()
     private val discovering = AtomicBoolean(false)
     private val discoveryGeneration = AtomicLong()
     private var discoveryJob: Job? = null
     private var sessionStateJob: Job? = null
+    private var remoteActionsJob: Job? = null
     private var streamRequestJob: Job? = null
     @Volatile private var session: CastSession? = null
     private var proxy: CastProxyServer? = null
@@ -92,6 +98,17 @@ class JvmCastManager(
 
     val isWebLyricsSessionActive: Boolean
         get() = session is GoogleCastWebLyricsSession
+
+    fun updateWebLyrics(
+        songId: String,
+        mediaGeneration: Long? = null,
+        lyrics: CastWebLyricsPayload,
+    ) {
+        val currentState = _state.value
+        if (!currentState.isConnected || currentState.queueEntry?.song?.id != songId) return
+        val targetGeneration = mediaGeneration ?: currentState.mediaGeneration
+        (session as? GoogleCastWebLyricsSession)?.updateLyrics(targetGeneration, lyrics)
+    }
 
     private val enabledJob =
         scope.launch {
@@ -556,6 +573,8 @@ class JvmCastManager(
         streamRequestJob = null
         sessionStateJob?.cancel()
         sessionStateJob = null
+        remoteActionsJob?.cancel()
+        remoteActionsJob = null
         val oldSession = session
         val oldProxy = proxy
         session = null
@@ -623,6 +642,15 @@ class JvmCastManager(
         device: CastDevice,
         expectedMediaGeneration: Long,
     ) {
+        remoteActionsJob?.cancel()
+        remoteActionsJob =
+            scope.launch {
+                activeSession.remoteActions.collect { action ->
+                    if (session === activeSession) {
+                        _remoteActions.emit(action)
+                    }
+                }
+            }
         sessionStateJob =
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 activeSession.state.collect { playback ->
@@ -704,6 +732,8 @@ class JvmCastManager(
             streamRequestJob = null
             sessionStateJob?.cancel()
             sessionStateJob = null
+            remoteActionsJob?.cancel()
+            remoteActionsJob = null
             completeCastDisconnect(
                 finalState = finalState,
                 closeResources = {

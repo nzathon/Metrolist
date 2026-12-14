@@ -5947,4 +5947,5 @@
     <string name="cast_web_lyrics_copy_link">Copy link</string>
     <string name="cast_web_lyrics_copied">Copied</string>
     <string name="cast_web_lyrics_share_link">Share</string>
+    <string name="cast_web_lyrics_qr_hint">Scan QR code with another phone on the same Wi-Fi</string>
 </resources>

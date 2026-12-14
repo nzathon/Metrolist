@@ -3,7 +3,9 @@ package com.metrolist.shared.cast
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.playback.MusicQueueEntry
 import com.metrolist.shared.youtube.playback.PlaybackResource
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -84,6 +86,8 @@ internal interface CastSession {
     fun close()
 
     val state: StateFlow<CastSessionState>
+    val remoteActions: Flow<CastRemoteAction>
+        get() = emptyFlow()
     val lastFailureReason: String?
         get() = null
 

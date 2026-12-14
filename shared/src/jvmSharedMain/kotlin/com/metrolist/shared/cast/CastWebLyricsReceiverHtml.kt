@@ -75,7 +75,8 @@ internal object CastWebLyricsReceiverHtml {
     gap: 5vw;
     align-items: center;
   }
-  .stage.no-lyrics {
+  .stage.no-lyrics.theme-split,
+  .stage.no-lyrics.theme-vinyl {
     grid-template-columns: 1fr;
     justify-items: center;
     text-align: center;
@@ -88,7 +89,8 @@ internal object CastWebLyricsReceiverHtml {
     max-width: 480px;
     width: 100%;
   }
-  .stage.no-lyrics .meta-col {
+  .stage.no-lyrics.theme-split .meta-col,
+  .stage.no-lyrics.theme-vinyl .meta-col {
     align-items: center;
     max-width: 560px;
   }
@@ -110,7 +112,7 @@ internal object CastWebLyricsReceiverHtml {
     transform: scale(0.94);
     opacity: 0.88;
   }
-  .stage.no-lyrics .art-wrap {
+  .stage.no-lyrics.theme-split .art-wrap {
     width: min(34vh, 360px);
   }
   .cover-art {
@@ -156,9 +158,8 @@ internal object CastWebLyricsReceiverHtml {
     height: 44%;
     border-radius: 50%;
     overflow: hidden;
-    position: relative;
-    box-shadow: 0 0 0 4px rgba(15,15,20,0.85), 0 0 0 5px rgba(255,255,255,0.16);
-    background: rgba(255,255,255,0.10);
+    background: rgba(255,255,255,0.12);
+    box-shadow: 0 0 0 3px rgba(0,0,0,0.45);
   }
   .vinyl-label img {
     width: 100%;
@@ -168,17 +169,12 @@ internal object CastWebLyricsReceiverHtml {
   }
   .vinyl-spindle {
     position: absolute;
-    left: 50%;
-    top: 50%;
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: #0a0b0f;
-    border: 2px solid rgba(255,255,255,0.45);
-    transform: translate(-50%, -50%);
-    z-index: 3;
+    background: #0b0d12;
+    border: 2px solid rgba(255,255,255,0.4);
   }
-
   .track-info {
     display: flex;
     flex-direction: column;
@@ -186,7 +182,7 @@ internal object CastWebLyricsReceiverHtml {
     min-width: 0;
   }
   .title {
-    font-size: clamp(24px, 2.7vw, 40px);
+    font-size: clamp(22px, 2.5vw, 38px);
     font-weight: 700;
     line-height: 1.15;
     letter-spacing: -0.02em;
@@ -196,7 +192,7 @@ internal object CastWebLyricsReceiverHtml {
     overflow: hidden;
   }
   .artist {
-    font-size: clamp(16px, 1.55vw, 24px);
+    font-size: clamp(16px, 1.5vw, 24px);
     font-weight: 500;
     color: rgba(255,255,255,0.74);
     white-space: nowrap;
@@ -204,7 +200,7 @@ internal object CastWebLyricsReceiverHtml {
     text-overflow: ellipsis;
   }
   .album {
-    font-size: clamp(13px, 1.1vw, 17px);
+    font-size: clamp(13px, 1.15vw, 18px);
     color: rgba(255,255,255,0.48);
     white-space: nowrap;
     overflow: hidden;
@@ -257,8 +253,14 @@ internal object CastWebLyricsReceiverHtml {
     -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 14%, #000 84%, transparent 100%);
     mask-image: linear-gradient(180deg, transparent 0%, #000 14%, #000 84%, transparent 100%);
   }
-  .stage.no-lyrics .lyrics-col {
+  .stage.no-lyrics.theme-split .lyrics-col,
+  .stage.no-lyrics.theme-vinyl .lyrics-col {
     display: none;
+  }
+  .stage.plain-lyrics .lyrics-col {
+    overflow-y: auto;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 6%, #000 94%, transparent 100%);
+    mask-image: linear-gradient(180deg, transparent 0%, #000 6%, #000 94%, transparent 100%);
   }
   .lyrics-track {
     position: relative;
@@ -266,6 +268,23 @@ internal object CastWebLyricsReceiverHtml {
     padding: 34vh 0 42vh 0;
     will-change: transform;
     transition: transform 0.62s var(--ease);
+  }
+  .stage.plain-lyrics .lyrics-track {
+    padding: 6vh 0 12vh 0;
+    transform: none !important;
+  }
+  .lyrics-empty {
+    display: none;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    font-size: clamp(20px, 2vw, 30px);
+    font-weight: 600;
+    color: rgba(255,255,255,0.38);
+  }
+  .stage.no-lyrics .lyrics-empty {
+    display: flex;
   }
   .lyric-line {
     padding: 1.5vh 0;
@@ -277,6 +296,15 @@ internal object CastWebLyricsReceiverHtml {
       transform 0.52s var(--ease),
       opacity 0.45s ease,
       filter 0.45s ease;
+  }
+  .stage.plain-lyrics .lyric-line {
+    transform: none;
+    opacity: 0.88;
+    filter: none;
+    padding: 1.1vh 0;
+  }
+  .stage.plain-lyrics .line-main {
+    color: rgba(255,255,255,0.9);
   }
   .lyric-line.near {
     opacity: 0.54;
@@ -347,14 +375,14 @@ internal object CastWebLyricsReceiverHtml {
   }
 
   /* Theme: FULL LYRICS */
-  .stage.theme-full_lyrics:not(.no-lyrics) {
+  .stage.theme-full_lyrics {
     grid-template-columns: 1fr;
     grid-template-rows: auto 1fr;
     gap: 2.2vh;
     padding: 4vh 6vw 5vh 6vw;
     align-items: stretch;
   }
-  .stage.theme-full_lyrics:not(.no-lyrics) .meta-col {
+  .stage.theme-full_lyrics .meta-col {
     max-width: 100%;
     flex-direction: row;
     align-items: center;
@@ -364,99 +392,102 @@ internal object CastWebLyricsReceiverHtml {
     background: rgba(255,255,255,0.07);
     backdrop-filter: blur(18px);
   }
-  .stage.theme-full_lyrics:not(.no-lyrics) .art-wrap {
+  .stage.theme-full_lyrics .art-wrap {
     width: 56px;
     height: 56px;
     border-radius: 12px;
     box-shadow: 0 8px 20px rgba(0,0,0,0.4);
   }
-  .stage.theme-full_lyrics:not(.no-lyrics) .art-fallback {
+  .stage.theme-full_lyrics .art-fallback {
     font-size: 24px;
   }
-  .stage.theme-full_lyrics:not(.no-lyrics) .track-info {
+  .stage.theme-full_lyrics .track-info {
     flex: 1;
     gap: 2px;
   }
-  .stage.theme-full_lyrics:not(.no-lyrics) .title {
+  .stage.theme-full_lyrics .title {
     font-size: clamp(17px, 1.7vw, 24px);
     -webkit-line-clamp: 1;
   }
-  .stage.theme-full_lyrics:not(.no-lyrics) .artist {
+  .stage.theme-full_lyrics .artist {
     font-size: clamp(13px, 1.2vw, 17px);
   }
-  .stage.theme-full_lyrics:not(.no-lyrics) .album {
+  .stage.theme-full_lyrics .album {
     display: none;
   }
-  .stage.theme-full_lyrics:not(.no-lyrics) .progress-wrap {
+  .stage.theme-full_lyrics .progress-wrap {
     width: min(26vw, 300px);
     flex-shrink: 0;
   }
-  .stage.theme-full_lyrics:not(.no-lyrics) .lyrics-col {
+  .stage.theme-full_lyrics .lyrics-col {
     height: 100%;
   }
-  .stage.theme-full_lyrics:not(.no-lyrics) .lyric-line {
+  .stage.theme-full_lyrics .lyric-line {
     text-align: center;
     transform-origin: center center;
     padding: 2vh 2vw;
   }
-  .stage.theme-full_lyrics:not(.no-lyrics) .line-main {
+  .stage.theme-full_lyrics .line-main {
     font-size: clamp(32px, 4.3vw, 64px);
   }
 
   /* Theme: MINIMAL */
-  .stage.theme-minimal:not(.no-lyrics) {
+  .stage.theme-minimal {
     grid-template-columns: 1fr;
     grid-template-rows: auto 1fr;
     gap: 2vh;
     padding: 4.5vh 7vw;
     align-items: stretch;
   }
-  .stage.theme-minimal:not(.no-lyrics) .meta-col {
+  .stage.theme-minimal .meta-col {
     max-width: 100%;
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
   }
-  .stage.theme-minimal:not(.no-lyrics) .art-wrap {
+  .stage.theme-minimal .art-wrap {
     display: none;
   }
-  .stage.theme-minimal:not(.no-lyrics) .track-info {
+  .stage.theme-minimal .track-info {
     gap: 2px;
   }
-  .stage.theme-minimal:not(.no-lyrics) .title {
+  .stage.theme-minimal .title {
     font-size: clamp(16px, 1.5vw, 22px);
     color: rgba(255,255,255,0.75);
     -webkit-line-clamp: 1;
   }
-  .stage.theme-minimal:not(.no-lyrics) .artist {
+  .stage.theme-minimal .artist {
     font-size: clamp(13px, 1.1vw, 16px);
     color: rgba(255,255,255,0.45);
   }
-  .stage.theme-minimal:not(.no-lyrics) .album {
+  .stage.theme-minimal .album {
     display: none;
   }
-  .stage.theme-minimal:not(.no-lyrics) .progress-wrap {
+  .stage.theme-minimal .progress-wrap {
     width: min(22vw, 240px);
   }
-  .stage.theme-minimal:not(.no-lyrics) .lyrics-col {
+  .stage.theme-minimal .lyrics-col {
     height: 100%;
   }
-  .stage.theme-minimal:not(.no-lyrics) .lyric-line {
+  .stage.theme-minimal:not(.plain-lyrics) .lyric-line {
     text-align: center;
     transform-origin: center center;
     opacity: 0;
     filter: blur(2px);
   }
-  .stage.theme-minimal:not(.no-lyrics) .lyric-line.near {
+  .stage.theme-minimal.plain-lyrics .lyric-line {
+    text-align: center;
+  }
+  .stage.theme-minimal:not(.plain-lyrics) .lyric-line.near {
     opacity: 0.36;
     filter: blur(0px);
   }
-  .stage.theme-minimal:not(.no-lyrics) .lyric-line.active {
+  .stage.theme-minimal:not(.plain-lyrics) .lyric-line.active {
     opacity: 1;
     filter: blur(0px);
   }
-  .stage.theme-minimal:not(.no-lyrics) .line-main {
+  .stage.theme-minimal .line-main {
     font-size: clamp(30px, 4.1vw, 60px);
     font-weight: 600;
   }
@@ -508,22 +539,51 @@ internal object CastWebLyricsReceiverHtml {
     color: #0b0d12;
   }
 
+  /* TV Remote OSD feedback pill */
+  .osd-toast {
+    position: fixed;
+    top: 28px;
+    left: 50%;
+    transform: translate3d(-50%, -12px, 0);
+    z-index: 30;
+    padding: 10px 20px;
+    border-radius: 12px;
+    background: rgba(14, 16, 22, 0.86);
+    border: 1px solid rgba(255,255,255,0.16);
+    backdrop-filter: blur(16px);
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.22s ease, transform 0.22s var(--ease);
+  }
+  .osd-toast.visible {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0);
+  }
+
   @media (max-width: 820px) {
-    .stage:not(.no-lyrics) {
+    .stage:not(.no-lyrics),
+    .stage.theme-full_lyrics,
+    .stage.theme-minimal {
       grid-template-columns: 1fr;
       grid-template-rows: auto 1fr;
       gap: 16px;
       padding: 20px 20px 72px 20px;
       align-items: stretch;
     }
-    .stage:not(.no-lyrics) .meta-col {
+    .stage:not(.no-lyrics) .meta-col,
+    .stage.theme-full_lyrics .meta-col,
+    .stage.theme-minimal .meta-col {
       max-width: 100%;
       flex-direction: row;
       flex-wrap: wrap;
       align-items: center;
       gap: 12px;
     }
-    .stage:not(.no-lyrics) .art-wrap {
+    .stage:not(.no-lyrics) .art-wrap,
+    .stage.theme-full_lyrics .art-wrap {
       width: 56px;
       height: 56px;
       border-radius: 12px;
@@ -540,24 +600,36 @@ internal object CastWebLyricsReceiverHtml {
       height: 6px;
       border-width: 1px;
     }
-    .stage:not(.no-lyrics) .track-info {
+    .stage:not(.no-lyrics) .track-info,
+    .stage.theme-full_lyrics .track-info,
+    .stage.theme-minimal .track-info {
       flex: 1;
       min-width: 160px;
     }
-    .stage:not(.no-lyrics) .title {
+    .stage:not(.no-lyrics) .title,
+    .stage.theme-full_lyrics .title,
+    .stage.theme-minimal .title {
       font-size: 18px;
       -webkit-line-clamp: 1;
     }
-    .stage:not(.no-lyrics) .artist {
+    .stage:not(.no-lyrics) .artist,
+    .stage.theme-full_lyrics .artist,
+    .stage.theme-minimal .artist {
       font-size: 14px;
     }
-    .stage:not(.no-lyrics) .album {
+    .stage:not(.no-lyrics) .album,
+    .stage.theme-full_lyrics .album,
+    .stage.theme-minimal .album {
       display: none;
     }
-    .stage:not(.no-lyrics) .progress-wrap {
+    .stage:not(.no-lyrics) .progress-wrap,
+    .stage.theme-full_lyrics .progress-wrap,
+    .stage.theme-minimal .progress-wrap {
       width: 100%;
     }
-    .stage:not(.no-lyrics) .lyrics-col {
+    .stage:not(.no-lyrics) .lyrics-col,
+    .stage.theme-full_lyrics .lyrics-col,
+    .stage.theme-minimal .lyrics-col {
       height: 100%;
     }
     .line-main {
@@ -574,6 +646,7 @@ internal object CastWebLyricsReceiverHtml {
     <img id="bgArt" class="bg-art" alt="">
   </div>
   <div class="scrim"></div>
+  <div id="osdToast" class="osd-toast"></div>
   <main id="stage" class="stage theme-split no-lyrics">
     <section class="meta-col">
       <div class="art-wrap">
@@ -601,6 +674,7 @@ internal object CastWebLyricsReceiverHtml {
       </div>
     </section>
     <section id="lyricsViewport" class="lyrics-col">
+      <div id="lyricsEmpty" class="lyrics-empty">No lyrics available</div>
       <div id="lyricsTrack" class="lyrics-track"></div>
     </section>
   </main>
@@ -620,6 +694,7 @@ internal object CastWebLyricsReceiverHtml {
   var READ_ONLY = /[?&](readonly=1|mode=view)\b/.test(window.location.search || "");
   var STATE_URL = "/receiver/" + TOKEN + "/state";
   var REPORT_URL = "/receiver/" + TOKEN + "/report";
+  var CONTROL_URL = "/receiver/" + TOKEN + "/control";
 
   var audio = document.getElementById("audio");
   var stage = document.getElementById("stage");
@@ -638,6 +713,7 @@ internal object CastWebLyricsReceiverHtml {
   var lyricsTrack = document.getElementById("lyricsTrack");
   var companionBar = document.getElementById("companionBar");
   var themeBtns = companionBar.querySelectorAll(".theme-btn");
+  var osdToast = document.getElementById("osdToast");
 
   var VALID_THEMES = { split: true, full_lyrics: true, minimal: true, vinyl: true };
 
@@ -646,6 +722,7 @@ internal object CastWebLyricsReceiverHtml {
     mediaGen: -1,
     cmdSeq: 0,
     themeSeq: -1,
+    lyricsSeq: -1,
     theme: "split",
     durationMs: 0,
     offsetMs: 0,
@@ -657,12 +734,25 @@ internal object CastWebLyricsReceiverHtml {
     pendingSeekSec: null,
     desiredPlaying: false,
     lastArtwork: null,
+    audioRetries: 0,
+    lastAudioPosSec: 0,
     companionPosMs: 0,
     companionPlaying: false,
     companionBuffering: false,
     companionEnded: false,
     companionAnchorAt: performance.now()
   };
+
+  var osdTimer = null;
+  function showOsd(label) {
+    if (!osdToast || !label) return;
+    osdToast.textContent = label;
+    osdToast.classList.add("visible");
+    if (osdTimer) clearTimeout(osdTimer);
+    osdTimer = setTimeout(function() {
+      osdToast.classList.remove("visible");
+    }, 1500);
+  }
 
   if (READ_ONLY) {
     companionBar.classList.add("visible");
@@ -716,12 +806,19 @@ internal object CastWebLyricsReceiverHtml {
     state.wordRefs = [];
     state.activeLineIdx = -2;
     lyricsTrack.style.transform = "translate3d(0, 0px, 0)";
+    lyricsViewport.scrollTop = 0;
 
-    if (!hasSynced || !lines || lines.length === 0) {
+    if (!lines || lines.length === 0) {
+      stage.classList.remove("plain-lyrics");
       stage.classList.add("no-lyrics");
       return;
     }
     stage.classList.remove("no-lyrics");
+    if (hasSynced) {
+      stage.classList.remove("plain-lyrics");
+    } else {
+      stage.classList.add("plain-lyrics");
+    }
 
     var frag = document.createDocumentFragment();
     for (var i = 0; i < lines.length; i++) {
@@ -730,7 +827,7 @@ internal object CastWebLyricsReceiverHtml {
       row.className = "lyric-line" + (line.isBackground ? " bg-line" : "");
 
       var main = document.createElement("div");
-      var hasWords = line.words && line.words.length > 0;
+      var hasWords = hasSynced && line.words && line.words.length > 0;
       main.className = "line-main" + (hasWords ? "" : " plain-line");
 
       var wordsForLine = [];
@@ -777,24 +874,43 @@ internal object CastWebLyricsReceiverHtml {
     lyricsTrack.appendChild(frag);
   }
 
+  function updateMediaSessionMetadata(title, artist, album, artUrl) {
+    if (READ_ONLY || !("mediaSession" in navigator)) return;
+    try {
+      var artworkList = artUrl ? [{ src: artUrl, sizes: "512x512" }] : [];
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: title || "Metrolist",
+        artist: artist || "",
+        album: album || "",
+        artwork: artworkList
+      });
+    } catch (e) {}
+  }
+
   function applyTrack(data) {
     state.gen = data.gen;
     state.mediaGen = data.mediaGeneration;
     state.cmdSeq = data.cmdSeq || 0;
+    state.lyricsSeq = data.lyricsSeq || 0;
     state.durationMs = data.durationMs || 0;
     state.offsetMs = (data.lyrics && data.lyrics.offsetMs) || 0;
     state.hasSynced = Boolean(data.lyrics && data.lyrics.hasSyncedLyrics);
     state.lines = (data.lyrics && data.lyrics.lines) || [];
     state.desiredPlaying = Boolean(data.autoplay);
+    state.audioRetries = 0;
+    state.lastAudioPosSec = (data.positionMs || 0) / 1000;
 
     if (data.theme && data.themeSeq !== state.themeSeq) {
       state.themeSeq = data.themeSeq || 0;
       applyTheme(data.theme);
     }
 
-    titleEl.textContent = data.title || "Metrolist";
-    artistEl.textContent = data.artist || "";
-    albumEl.textContent = data.album || "";
+    var trackTitle = data.title || "Metrolist";
+    var trackArtist = data.artist || "";
+    var trackAlbum = data.album || "";
+    titleEl.textContent = trackTitle;
+    artistEl.textContent = trackArtist;
+    albumEl.textContent = trackAlbum;
     timeTotalEl.textContent = formatMs(state.durationMs);
 
     var art = data.artworkUrl || "";
@@ -816,6 +932,7 @@ internal object CastWebLyricsReceiverHtml {
       }
     }
 
+    updateMediaSessionMetadata(trackTitle, trackArtist, trackAlbum, art);
     renderLyrics(state.lines, state.hasSynced);
 
     if (READ_ONLY) {
@@ -879,6 +996,7 @@ internal object CastWebLyricsReceiverHtml {
       audio.pause();
     } else if (cmd === "SEEK") {
       var targetSec = Math.max(0, (data.seekPositionMs || 0) / 1000);
+      state.lastAudioPosSec = targetSec;
       if (audio.readyState >= 1) {
         audio.currentTime = targetSec;
       } else {
@@ -888,8 +1006,110 @@ internal object CastWebLyricsReceiverHtml {
     sendReport(true);
   }
 
+  function sendRemoteControl(action, positionMs, osdLabel) {
+    if (READ_ONLY) return;
+    if (osdLabel) showOsd(osdLabel);
+    if (action === "PLAY") {
+      state.desiredPlaying = true;
+      audio.play().catch(function() {});
+      sendReport(true);
+    } else if (action === "PAUSE") {
+      state.desiredPlaying = false;
+      audio.pause();
+      sendReport(true);
+    } else if (action === "TOGGLE_PLAY_PAUSE") {
+      if (audio.paused) {
+        state.desiredPlaying = true;
+        audio.play().catch(function() {});
+        showOsd("Playing");
+      } else {
+        state.desiredPlaying = false;
+        audio.pause();
+        showOsd("Paused");
+      }
+      sendReport(true);
+    }
+    fetch(CONTROL_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: action,
+        positionMs: Math.round(positionMs || 0)
+      }),
+      keepalive: true
+    }).catch(function() {});
+  }
+
   if (!READ_ONLY) {
+    if ("mediaSession" in navigator) {
+      try {
+        navigator.mediaSession.setActionHandler("play", function() {
+          sendRemoteControl("PLAY", 0, "Playing");
+        });
+        navigator.mediaSession.setActionHandler("pause", function() {
+          sendRemoteControl("PAUSE", 0, "Paused");
+        });
+        navigator.mediaSession.setActionHandler("nexttrack", function() {
+          sendRemoteControl("NEXT", 0, "Next Track");
+        });
+        navigator.mediaSession.setActionHandler("previoustrack", function() {
+          sendRemoteControl("PREVIOUS", 0, "Previous Track");
+        });
+        navigator.mediaSession.setActionHandler("seekforward", function(details) {
+          var delta = ((details && details.seekOffset) || 10) * 1000;
+          sendRemoteControl("SEEK_BY", delta, "+10s");
+        });
+        navigator.mediaSession.setActionHandler("seekbackward", function(details) {
+          var delta = -(((details && details.seekOffset) || 10) * 1000);
+          sendRemoteControl("SEEK_BY", delta, "-10s");
+        });
+        navigator.mediaSession.setActionHandler("seekto", function(details) {
+          if (details && typeof details.seekTime === "number") {
+            sendRemoteControl("SEEK_TO", Math.max(0, details.seekTime * 1000));
+          }
+        });
+      } catch (e) {}
+    }
+
+    var lastKeyActionAt = 0;
+    window.addEventListener("keydown", function(e) {
+      var now = Date.now();
+      if (now - lastKeyActionAt < 220) return;
+      var k = e.key || "";
+      var code = e.keyCode || e.which || 0;
+      if (k === "MediaPlayPause" || k === " " || k === "Enter" || k === "Select" || code === 179 || code === 85 || code === 32 || code === 13) {
+        lastKeyActionAt = now;
+        e.preventDefault();
+        sendRemoteControl("TOGGLE_PLAY_PAUSE", 0);
+      } else if (k === "MediaPlay" || code === 126) {
+        lastKeyActionAt = now;
+        e.preventDefault();
+        sendRemoteControl("PLAY", 0, "Playing");
+      } else if (k === "MediaPause" || code === 127) {
+        lastKeyActionAt = now;
+        e.preventDefault();
+        sendRemoteControl("PAUSE", 0, "Paused");
+      } else if (k === "MediaTrackNext" || k === "ArrowRight" || k === "ChannelUp" || code === 176 || code === 87 || code === 39 || code === 166 || code === 427) {
+        lastKeyActionAt = now;
+        e.preventDefault();
+        sendRemoteControl("NEXT", 0, "Next Track");
+      } else if (k === "MediaTrackPrevious" || k === "ArrowLeft" || k === "ChannelDown" || code === 177 || code === 88 || code === 37 || code === 167 || code === 428) {
+        lastKeyActionAt = now;
+        e.preventDefault();
+        sendRemoteControl("PREVIOUS", 0, "Previous Track");
+      } else if (k === "MediaFastForward" || code === 228 || code === 90) {
+        lastKeyActionAt = now;
+        e.preventDefault();
+        sendRemoteControl("SEEK_BY", 10000, "+10s");
+      } else if (k === "MediaRewind" || code === 227 || code === 89) {
+        lastKeyActionAt = now;
+        e.preventDefault();
+        sendRemoteControl("SEEK_BY", -10000, "-10s");
+      }
+    });
+
     audio.addEventListener("loadedmetadata", function() {
+      state.audioRetries = 0;
       if (state.pendingSeekSec !== null) {
         try {
           audio.currentTime = state.pendingSeekSec;
@@ -903,26 +1123,60 @@ internal object CastWebLyricsReceiverHtml {
     });
 
     audio.addEventListener("canplay", function() {
+      state.audioRetries = 0;
       if (state.desiredPlaying && audio.paused && !audio.ended) {
         audio.play().catch(function() {});
       }
       sendReport(true);
     });
 
-    ["play", "pause", "playing", "waiting", "seeking", "seeked", "ended", "error"].forEach(function(evt) {
+    audio.addEventListener("timeupdate", function() {
+      if (Number.isFinite(audio.currentTime) && audio.currentTime > 0) {
+        state.lastAudioPosSec = audio.currentTime;
+      }
+    });
+
+    audio.addEventListener("error", function() {
+      if (audio.src && state.audioRetries < 3) {
+        state.audioRetries += 1;
+        var retryDelay = state.audioRetries * 1300;
+        var resumeSec = state.lastAudioPosSec || 0;
+        var expectedMediaGen = state.mediaGen;
+        setTimeout(function() {
+          if (state.mediaGen !== expectedMediaGen) return;
+          state.pendingSeekSec = resumeSec > 0.4 ? resumeSec : null;
+          audio.load();
+          if (state.desiredPlaying) {
+            audio.play().catch(function() {});
+          }
+        }, retryDelay);
+        return;
+      }
+      sendReport(true);
+    });
+
+    ["play", "pause", "playing", "waiting", "seeking", "seeked", "ended"].forEach(function(evt) {
       audio.addEventListener(evt, function() {
         sendReport(true);
       });
     });
   }
 
+  var pollInFlight = false;
   function pollState() {
+    if (pollInFlight) return;
+    pollInFlight = true;
+    var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function() { ctrl.abort(); }, 3500) : null;
     var url = STATE_URL +
       "?gen=" + encodeURIComponent(state.gen) +
       "&cmd=" + encodeURIComponent(state.cmdSeq) +
       "&theme=" + encodeURIComponent(state.themeSeq) +
+      "&lyrics=" + encodeURIComponent(state.lyricsSeq) +
       (READ_ONLY ? "&readonly=1" : "");
-    fetch(url, { cache: "no-store" })
+    var opts = { cache: "no-store" };
+    if (ctrl) opts.signal = ctrl.signal;
+    fetch(url, opts)
       .then(function(res) { return res.ok ? res.json() : null; })
       .then(function(data) {
         if (!data || data.unchanged) return;
@@ -933,6 +1187,13 @@ internal object CastWebLyricsReceiverHtml {
             state.themeSeq = data.themeSeq || 0;
             applyTheme(data.theme);
           }
+          if (data.lyrics && data.lyricsSeq !== undefined && data.lyricsSeq !== state.lyricsSeq) {
+            state.lyricsSeq = data.lyricsSeq;
+            state.offsetMs = data.lyrics.offsetMs || 0;
+            state.hasSynced = Boolean(data.lyrics.hasSyncedLyrics);
+            state.lines = data.lyrics.lines || [];
+            renderLyrics(state.lines, state.hasSynced);
+          }
           if (READ_ONLY && data.playback) {
             applyCompanionPlayback(data.playback);
           } else if (!READ_ONLY && data.cmdSeq !== state.cmdSeq) {
@@ -940,14 +1201,18 @@ internal object CastWebLyricsReceiverHtml {
           }
         }
       })
-      .catch(function() {});
+      .catch(function() {})
+      .then(function() {
+        if (timer) clearTimeout(timer);
+        pollInFlight = false;
+      });
   }
 
   var lastReportSentAt = 0;
   function sendReport(force) {
     if (READ_ONLY) return;
     var now = Date.now();
-    if (!force && now - lastReportSentAt < 420) return;
+    if (!force && now - lastReportSentAt < 900) return;
     if (state.mediaGen < 0) return;
     lastReportSentAt = now;
     var durMs = Number.isFinite(audio.duration) && audio.duration > 0
@@ -956,6 +1221,7 @@ internal object CastWebLyricsReceiverHtml {
     var posMs = Math.round((audio.currentTime || 0) * 1000);
     var playing = !audio.paused && !audio.ended;
     var buffering = !audio.ended && playing && audio.readyState < 3;
+    var fatalError = (audio.error && state.audioRetries >= 3) ? String(audio.error.code || "MEDIA_ERROR") : null;
     var payload = {
       mediaGeneration: state.mediaGen,
       positionMs: posMs,
@@ -963,8 +1229,20 @@ internal object CastWebLyricsReceiverHtml {
       isPlaying: playing,
       isBuffering: buffering,
       hasEnded: Boolean(audio.ended),
-      error: audio.error ? String(audio.error.code || "MEDIA_ERROR") : null
+      error: fatalError
     };
+    if ("mediaSession" in navigator) {
+      try {
+        navigator.mediaSession.playbackState = playing ? "playing" : "paused";
+        if (navigator.mediaSession.setPositionState && durMs > 0) {
+          navigator.mediaSession.setPositionState({
+            duration: durMs / 1000,
+            playbackRate: 1,
+            position: Math.min(durMs / 1000, Math.max(0, posMs / 1000))
+          });
+        }
+      } catch (e) {}
+    }
     fetch(REPORT_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -991,6 +1269,10 @@ internal object CastWebLyricsReceiverHtml {
   }
 
   function centerActiveLine(idx) {
+    if (!state.hasSynced) {
+      lyricsTrack.style.transform = "translate3d(0, 0px, 0)";
+      return;
+    }
     if (idx < 0 || idx >= state.lineNodes.length) {
       lyricsTrack.style.transform = "translate3d(0, 0px, 0)";
       return;
@@ -1085,9 +1367,9 @@ internal object CastWebLyricsReceiverHtml {
 
   applyTheme("split");
   pollState();
-  setInterval(pollState, READ_ONLY ? 350 : 240);
+  setInterval(pollState, READ_ONLY ? 850 : 500);
   if (!READ_ONLY) {
-    setInterval(function() { sendReport(false); }, 450);
+    setInterval(function() { sendReport(false); }, 1000);
   }
   requestAnimationFrame(tick);
 
@@ -1100,7 +1382,8 @@ internal object CastWebLyricsReceiverHtml {
         try {
           if (window.cast && cast.receiver && cast.receiver.CastReceiverManager) {
             var mgr = cast.receiver.CastReceiverManager.getInstance();
-            mgr.start({ statusText: "Metrolist Web Lyrics" });
+            mgr.onSenderDisconnected = function() {};
+            mgr.start({ statusText: "Metrolist Web Lyrics", maxInactivity: 600 });
           }
         } catch (e) {}
       };

@@ -72,6 +72,7 @@ import com.metrolist.shared.generated.resources.cast_web_lyrics_companion_descri
 import com.metrolist.shared.generated.resources.cast_web_lyrics_companion_title
 import com.metrolist.shared.generated.resources.cast_web_lyrics_copied
 import com.metrolist.shared.generated.resources.cast_web_lyrics_copy_link
+import com.metrolist.shared.generated.resources.cast_web_lyrics_qr_hint
 import com.metrolist.shared.generated.resources.cast_web_lyrics_share_link
 import com.metrolist.shared.generated.resources.cast_web_lyrics_theme
 import com.metrolist.shared.generated.resources.cast_web_lyrics_theme_full
@@ -550,6 +551,22 @@ private fun WebLyricsCastControlsCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                QrCodeImage(
+                    content = companionUrl,
+                    qrSize = 156.dp,
+                )
+                Text(
+                    text = stringResource(Res.string.cast_web_lyrics_qr_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 shape = RoundedCornerShape(10.dp),

@@ -37,6 +37,21 @@ enum class CastWebLyricsTheme(
     }
 }
 
+enum class CastRemoteActionType {
+    PLAY,
+    PAUSE,
+    TOGGLE_PLAY_PAUSE,
+    NEXT,
+    PREVIOUS,
+    SEEK_TO,
+    SEEK_BY,
+}
+
+data class CastRemoteAction(
+    val type: CastRemoteActionType,
+    val positionMs: Long = 0L,
+)
+
 data class CastDevice(
     val id: String,
     val name: String,
