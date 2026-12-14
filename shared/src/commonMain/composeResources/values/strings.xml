@@ -5961,4 +5961,11 @@
     <string name="cast_tv_receiver_installer_title">Install TV Receiver (ADB)</string>
     <string name="cast_tv_receiver_installer_description">Install the companion WebView receiver on Android TV over Wi-Fi ADB with no launcher icon</string>
     <string name="cast_tv_receiver_configured">Configured on %1$s (%2$s)</string>
+    <string name="cast_web_lyrics_font_size">Lyrics size</string>
+    <string name="cast_web_lyrics_font_size_description">Choose the text size for synced lyrics on TV and companion browsers</string>
+    <string name="cast_web_lyrics_font_small">Small</string>
+    <string name="cast_web_lyrics_font_normal">Normal</string>
+    <string name="cast_web_lyrics_font_large">Large</string>
+    <string name="skip_video_tracks_in_queue">Skip video tracks in queue</string>
+    <string name="skip_video_tracks_in_queue_desc">Automatically skip music videos during queue playback and autoplay; manual taps still play</string>
 </resources>

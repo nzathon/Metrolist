@@ -15,6 +15,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
 import com.metrolist.shared.generated.resources.*
+import com.metrolist.shared.cast.CastWebLyricsFontScale
 import com.metrolist.shared.cast.CastWebLyricsTheme
 import com.metrolist.shared.cast.GoogleCastMode
 import com.metrolist.shared.settings.KeepScreenOnMode
@@ -103,9 +104,27 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                     valueLabel = webThemeChoices.firstOrNull { it.id == selectedWebTheme.storageValue }?.label,
                     choices = webThemeChoices,
                     selectedChoiceId = selectedWebTheme.storageValue,
-                    enabled = settings.castEnabled && selectedCastMode == GoogleCastMode.WEB_LYRICS,
+                    enabled = settings.castEnabled,
                 ) { choiceId ->
                     settings.castWebLyricsTheme = CastWebLyricsTheme.fromStorage(choiceId)
+                }
+                val webFontScaleChoices =
+                    listOf(
+                        SettingsChoice(CastWebLyricsFontScale.SMALL.storageValue, stringResource(Res.string.cast_web_lyrics_font_small)),
+                        SettingsChoice(CastWebLyricsFontScale.NORMAL.storageValue, stringResource(Res.string.cast_web_lyrics_font_normal)),
+                        SettingsChoice(CastWebLyricsFontScale.LARGE.storageValue, stringResource(Res.string.cast_web_lyrics_font_large)),
+                    )
+                val selectedFontScale = settings.castWebLyricsFontScale
+                choice(
+                    id = "castWebLyricsFontScale",
+                    title = stringResource(Res.string.cast_web_lyrics_font_size),
+                    description = stringResource(Res.string.cast_web_lyrics_font_size_description),
+                    valueLabel = webFontScaleChoices.firstOrNull { it.id == selectedFontScale.storageValue }?.label,
+                    choices = webFontScaleChoices,
+                    selectedChoiceId = selectedFontScale.storageValue,
+                    enabled = settings.castEnabled,
+                ) { choiceId ->
+                    settings.castWebLyricsFontScale = CastWebLyricsFontScale.fromStorage(choiceId)
                 }
                 text(
                     id = "castWebReceiverAppId",
@@ -389,6 +408,12 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 description = stringResource(Res.string.prevent_duplicate_tracks_in_queue_desc),
                 checked = settings.preventDuplicateTracksInQueue,
             ) { settings.preventDuplicateTracksInQueue = it }
+            switch(
+                id = "skipVideoTracksInQueue",
+                title = stringResource(Res.string.skip_video_tracks_in_queue),
+                description = stringResource(Res.string.skip_video_tracks_in_queue_desc),
+                checked = settings.skipVideoTracksInQueue,
+            ) { settings.skipVideoTracksInQueue = it }
             switch(
                 id = "autoLoadMore",
                 title = stringResource(Res.string.auto_load_more),

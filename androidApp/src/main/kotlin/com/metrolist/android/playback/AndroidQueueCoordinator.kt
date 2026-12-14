@@ -30,6 +30,7 @@ import com.metrolist.shared.playback.QUEUE_SOURCE_RECOMMENDED
 import com.metrolist.shared.playback.isAutoMixQueueSource
 import com.metrolist.shared.playback.isRecommendationGeneratedQueueSource
 import com.metrolist.shared.playback.isRecommendedQueueSource
+import com.metrolist.shared.playback.nextForwardPlayableQueueIndex
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTubeRepository
@@ -806,9 +807,11 @@ internal class AndroidQueueCoordinator(
                         .filterIndexed { index, song ->
                             !replaceGeneratedSongs || index == currentIndex || !song.queueSourceTitle.isRecommendationGeneratedQueueSource()
                         }.mapTo(mutableSetOf(), SongItem::id)
+                val skipVideos = Settings.shared.skipVideoTracksInQueue
                 songs.filter { song ->
                     song.id !in retainedIds && !isSongBlocked(song.id) &&
-                        (!player.queueSnapshots.value.recommendationsSongsOnly || (!song.isVideoSong && !song.isPodcast))
+                        (!player.queueSnapshots.value.recommendationsSongsOnly || (!song.isVideoSong && !song.isPodcast)) &&
+                        (!skipVideos || !song.isVideoSong)
                 }
             },
             isCurrent = isCurrent,
@@ -919,6 +922,7 @@ internal class AndroidQueueCoordinator(
                 generatedQueueSourceTitle = generatedQueueSourceTitle,
                 isBlocked = { song -> isSongBlocked(song.id) },
                 songsOnly = player.queueSnapshots.value.recommendationsSongsOnly,
+                skipVideoSongs = Settings.shared.skipVideoTracksInQueue,
             )
         val additions = if (limit != null && limit > 0) rawAdditions.take(limit) else rawAdditions
 
@@ -1069,9 +1073,12 @@ internal class AndroidQueueCoordinator(
             return false
         }
 
+        val skipVideos = Settings.shared.skipVideoTracksInQueue
         val suggestedIndices =
             currentQueue.indices.filter { index ->
-                index > currentIndex && currentQueue[index].queueSourceTitle.isRecommendedQueueSource()
+                index > currentIndex &&
+                    currentQueue[index].queueSourceTitle.isRecommendedQueueSource() &&
+                    (!skipVideos || !currentQueue[index].isVideoSong)
             }
 
         if (suggestedIndices.isNotEmpty()) {
@@ -1210,6 +1217,7 @@ internal class AndroidQueueCoordinator(
                 generatedQueueSourceTitle = QUEUE_SOURCE_RECOMMENDED,
                 isBlocked = { song -> isSongBlocked(song.id) },
                 songsOnly = player.queueSnapshots.value.recommendationsSongsOnly,
+                skipVideoSongs = Settings.shared.skipVideoTracksInQueue,
             )
 
         if (rawAdditions.isEmpty()) return false
@@ -1258,6 +1266,32 @@ internal class AndroidQueueCoordinator(
         return transitions.startPreloadedNextAtEof(completedPlaybackInstanceId)
     }
 
+    private fun advanceToForwardIndex(index: Int) {
+        if (index == player.currentMediaItemIndex.value + 1) {
+            player.skipToNext()
+        } else {
+            transitions.cancelNextTrackPreload()
+            player.skipToQueueItem(index)
+        }
+    }
+
+    private fun repeatWrapIndex(
+        songs: List<SongItem>,
+        currentIndex: Int,
+        skipVideos: Boolean,
+        hasMore: Boolean,
+    ): Int? {
+        if (currentIndex !in songs.indices) return null
+        if (repeatMode.value == Player.REPEAT_MODE_ONE) return currentIndex
+        if (repeatMode.value != Player.REPEAT_MODE_ALL || hasMore) return null
+        val noPlayableAhead = nextForwardPlayableQueueIndex(songs, currentIndex, skipVideos) == null
+        if (!noPlayableAhead) return null
+        if (skipVideos) {
+            (0..currentIndex).firstOrNull { !songs[it].isVideoSong }?.let { return it }
+        }
+        return 0
+    }
+
     suspend fun advanceQueueAfterCurrent(completedPlaybackInstanceId: Long? = null) {
         if (transitions.consumeCrossfadeCompletion(completedPlaybackInstanceId) || transitions.isCrossfading) return
         if (completedPlaybackInstanceId != null && completedPlaybackInstanceId != player.currentPlaybackInstanceId) return
@@ -1266,10 +1300,11 @@ internal class AndroidQueueCoordinator(
             return
         }
         if (AndroidListenTogetherManager.isGuestPlaybackLocked) return
-        repeatedQueueIndex(
-            repeatMode = repeatMode.value,
+        val skipVideos = Settings.shared.skipVideoTracksInQueue
+        repeatWrapIndex(
+            songs = player.songQueue.value,
             currentIndex = player.currentMediaItemIndex.value,
-            lastIndex = player.songQueue.value.lastIndex,
+            skipVideos = skipVideos,
             hasMore = playlistPage?.hasMore == true,
         )?.let { index ->
             transitions.cancelNextTrackPreload()
@@ -1279,8 +1314,8 @@ internal class AndroidQueueCoordinator(
         if (completedPlaybackInstanceId != null && transitions.consumePreloadedNext(completedPlaybackInstanceId)) return
         val sessionId = queueSessionId
 
-        if (player.currentMediaItemIndex.value < player.songQueue.value.lastIndex) {
-            player.skipToNext()
+        nextForwardPlayableQueueIndex(player.songQueue.value, player.currentMediaItemIndex.value, skipVideos)?.let { index ->
+            advanceToForwardIndex(index)
             return
         }
 
@@ -1288,16 +1323,16 @@ internal class AndroidQueueCoordinator(
             schedulePlaylistPage()
             playlistPageJob?.join()
             if (sessionId != queueSessionId) return
-            if (player.currentMediaItemIndex.value < player.songQueue.value.lastIndex) {
-                player.skipToNext()
+            nextForwardPlayableQueueIndex(player.songQueue.value, player.currentMediaItemIndex.value, skipVideos)?.let { index ->
+                advanceToForwardIndex(index)
                 return
             }
         }
 
-        repeatedQueueIndex(
-            repeatMode.value,
-            player.currentMediaItemIndex.value,
-            player.songQueue.value.lastIndex,
+        repeatWrapIndex(
+            songs = player.songQueue.value,
+            currentIndex = player.currentMediaItemIndex.value,
+            skipVideos = skipVideos,
             hasMore = playlistPage?.hasMore == true,
         )?.let { index ->
             player.skipToQueueItem(index)
@@ -1305,27 +1340,29 @@ internal class AndroidQueueCoordinator(
         }
 
         if (isFiniteQueue && !Settings.shared.autoLoadMore) {
-            player.skipToNext()
+            if (!skipVideos) player.skipToNext()
             return
         }
 
         autoLoadMoreJob?.join()
         if (sessionId != queueSessionId) return
-        if (player.currentMediaItemIndex.value < player.songQueue.value.lastIndex) {
-            player.skipToNext()
+        nextForwardPlayableQueueIndex(player.songQueue.value, player.currentMediaItemIndex.value, skipVideos)?.let { index ->
+            advanceToForwardIndex(index)
             return
         }
 
         if (Settings.shared.autoLoadMore) {
             val loaded = performAutoLoadMore(sessionId, player.currentSong.value?.id)
-            if (loaded && sessionId == queueSessionId && player.currentMediaItemIndex.value < player.songQueue.value.lastIndex) {
-                player.skipToNext()
-                return
+            if (loaded && sessionId == queueSessionId) {
+                nextForwardPlayableQueueIndex(player.songQueue.value, player.currentMediaItemIndex.value, skipVideos)?.let { index ->
+                    advanceToForwardIndex(index)
+                    return
+                }
             }
         }
 
         if (sessionId != queueSessionId) return
-        player.skipToNext()
+        if (!skipVideos) player.skipToNext()
     }
 
     suspend fun extendRadioQueue(

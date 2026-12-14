@@ -140,6 +140,7 @@ import com.metrolist.shared.model.isVideoSong
 import com.metrolist.shared.model.playlistOccurrenceIdentity
 import com.metrolist.shared.model.previewThumbnailUrl
 import com.metrolist.shared.playback.MusicQueueEntry
+import com.metrolist.shared.playback.nextForwardPlayableQueueIndex
 import com.metrolist.shared.playback.PauseOnMuteController
 import com.metrolist.shared.playback.PlaybackErrorContext
 import com.metrolist.shared.playback.PlaybackFailure
@@ -732,6 +733,19 @@ class MusicService :
                         host = device.host,
                         controlPort = device.port.takeIf { it > 0 } ?: TvReceiverAdbInstaller.RECEIVER_CONTROL_PORT,
                         adbPort = Settings.shared.castTvReceiverPort,
+                    )
+                },
+                onGetTvReceiverVolume = { device ->
+                    TvReceiverAdbInstaller.getVolume(
+                        host = device.host,
+                        controlPort = device.port.takeIf { it > 0 } ?: TvReceiverAdbInstaller.RECEIVER_CONTROL_PORT,
+                    )
+                },
+                onSetTvReceiverVolume = { device, volume ->
+                    TvReceiverAdbInstaller.setVolume(
+                        host = device.host,
+                        controlPort = device.port.takeIf { it > 0 } ?: TvReceiverAdbInstaller.RECEIVER_CONTROL_PORT,
+                        volume = volume,
                     )
                 },
             )
@@ -1362,20 +1376,25 @@ class MusicService :
                             castManager.cast(
                                 device = device,
                                 media =
-                                    CastMedia(
-                                        song,
-                                        song.previewThumbnailUrl,
-                                        activeResource,
-                                        duration,
-                                        player.queueState.value.let {
-                                            it.entries.getOrNull(it.currentIndex)
-                                        },
-                                        webLyrics = webLyricsPayload,
-                                        localArtworkPath =
-                                            audioCacheManager.cachedArtworkPath(
-                                                song.thumbnail ?: song.previewThumbnailUrl,
-                                            ),
-                                    ),
+                                    run {
+                                        val (upNextTitle, upNextArtist) = currentCastUpNext()
+                                        CastMedia(
+                                            song,
+                                            song.previewThumbnailUrl,
+                                            activeResource,
+                                            duration,
+                                            player.queueState.value.let {
+                                                it.entries.getOrNull(it.currentIndex)
+                                            },
+                                            webLyrics = webLyricsPayload,
+                                            localArtworkPath =
+                                                audioCacheManager.cachedArtworkPath(
+                                                    song.thumbnail ?: song.previewThumbnailUrl,
+                                                ),
+                                            upNextTitle = upNextTitle,
+                                            upNextArtist = upNextArtist,
+                                        )
+                                    },
                                 positionMs = position,
                                 autoplay = playing,
                                 volume = volume,
@@ -1408,15 +1427,20 @@ class MusicService :
                                     castManager.cast(
                                         device = device,
                                         media =
-                                            CastMedia(
-                                                song,
-                                                song.previewThumbnailUrl,
-                                                fallbackResource,
-                                                duration,
-                                                player.queueState.value.let {
-                                                    it.entries.getOrNull(it.currentIndex)
-                                                },
-                                            ),
+                                            run {
+                                                val (upNextTitle, upNextArtist) = currentCastUpNext()
+                                                CastMedia(
+                                                    song,
+                                                    song.previewThumbnailUrl,
+                                                    fallbackResource,
+                                                    duration,
+                                                    player.queueState.value.let {
+                                                        it.entries.getOrNull(it.currentIndex)
+                                                    },
+                                                    upNextTitle = upNextTitle,
+                                                    upNextArtist = upNextArtist,
+                                                )
+                                            },
                                         positionMs = position,
                                         autoplay = playing,
                                         volume = volume,
@@ -1931,11 +1955,34 @@ class MusicService :
         serviceScope.launch { castManager.setVolume(volume) }
     }
 
+    private fun currentCastUpNext(): Pair<String?, String?> {
+        val q = player.queueState.value
+        val songs = q.entries.map { it.song }
+        val nextIdx = nextForwardPlayableQueueIndex(songs, q.currentIndex, Settings.shared.skipVideoTracksInQueue) ?: return null to null
+        val nextSong = songs.getOrNull(nextIdx) ?: return null to null
+        val title = nextSong.title.takeIf { it.isNotBlank() } ?: return null to null
+        val artist = nextSong.artists.joinToString(", ") { it.name }.takeIf { it.isNotBlank() }
+        return title to artist
+    }
+
     private fun observeSettingsChanges() {
         serviceScope.launch {
             snapshotFlow { Settings.shared.pauseOnMute }.collect {
                 pauseOnMute.reset()
                 handleDeviceVolumeChanged()
+            }
+        }
+        serviceScope.launch {
+            combine(
+                player.queueState,
+                snapshotFlow { Settings.shared.skipVideoTracksInQueue },
+                castManager.state.map { it.isConnected to it.mediaGeneration }.distinctUntilChanged(),
+            ) { _, _, (connected, _) ->
+                if (connected && castManager.isWebLyricsSessionActive) currentCastUpNext() else null
+            }.distinctUntilChanged().collect { upNext ->
+                if (upNext != null) {
+                    castManager.updateWebUpNext(upNext.first, upNext.second)
+                }
             }
         }
         serviceScope.launch {
@@ -2835,18 +2882,23 @@ class MusicService :
                                 handedOff = true
                                 castManager.replaceMedia(
                                     media =
-                                        CastMedia(
-                                            request.song,
-                                            request.song.previewThumbnailUrl,
-                                            resource,
-                                            player.duration.value,
-                                            player.queueState.value.let { it.entries.getOrNull(it.currentIndex) },
-                                            webLyrics = webLyricsPayload,
-                                            localArtworkPath =
-                                                audioCacheManager.cachedArtworkPath(
-                                                    request.song.thumbnail ?: request.song.previewThumbnailUrl,
-                                                ),
-                                        ),
+                                        run {
+                                            val (upNextTitle, upNextArtist) = currentCastUpNext()
+                                            CastMedia(
+                                                request.song,
+                                                request.song.previewThumbnailUrl,
+                                                resource,
+                                                player.duration.value,
+                                                player.queueState.value.let { it.entries.getOrNull(it.currentIndex) },
+                                                webLyrics = webLyricsPayload,
+                                                localArtworkPath =
+                                                    audioCacheManager.cachedArtworkPath(
+                                                        request.song.thumbnail ?: request.song.previewThumbnailUrl,
+                                                    ),
+                                                upNextTitle = upNextTitle,
+                                                upNextArtist = upNextArtist,
+                                            )
+                                        },
                                     positionMs = targetPosition,
                                     autoplay = remoteAutoplay,
                                     volume = remoteState.volume,

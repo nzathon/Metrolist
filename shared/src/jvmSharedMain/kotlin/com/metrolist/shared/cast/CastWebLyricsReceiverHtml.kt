@@ -15,6 +15,7 @@ internal object CastWebLyricsReceiverHtml {
     --fg: #ffffff;
     --muted: rgba(255, 255, 255, 0.42);
     --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --lyric-scale: 1;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
@@ -32,6 +33,10 @@ internal object CastWebLyricsReceiverHtml {
     z-index: 0;
     pointer-events: none;
     overflow: hidden;
+    transition: opacity 1.2s ease;
+  }
+  .backdrop.is-dimmed {
+    opacity: 0.50;
   }
   .bg-art {
     position: absolute;
@@ -74,6 +79,10 @@ internal object CastWebLyricsReceiverHtml {
     grid-template-columns: minmax(260px, 34%) 1fr;
     gap: 5vw;
     align-items: center;
+    transition: opacity 1.2s ease;
+  }
+  .stage.is-dimmed {
+    opacity: 0.56;
   }
   .stage.no-lyrics.theme-split,
   .stage.no-lyrics.theme-vinyl {
@@ -328,7 +337,7 @@ internal object CastWebLyricsReceiverHtml {
     opacity: 0.84;
   }
   .line-main {
-    font-size: clamp(28px, 3.4vw, 52px);
+    font-size: calc(clamp(28px, 3.4vw, 52px) * var(--lyric-scale));
     font-weight: 700;
     line-height: 1.24;
     letter-spacing: -0.02em;
@@ -359,7 +368,7 @@ internal object CastWebLyricsReceiverHtml {
   }
   .sub {
     margin-top: 0.6vh;
-    font-size: clamp(15px, 1.45vw, 22px);
+    font-size: calc(clamp(15px, 1.45vw, 22px) * var(--lyric-scale));
     font-weight: 500;
     line-height: 1.3;
     color: rgba(255, 255, 255, 0.52);
@@ -428,7 +437,7 @@ internal object CastWebLyricsReceiverHtml {
     padding: 2vh 2vw;
   }
   .stage.theme-full_lyrics .line-main {
-    font-size: clamp(32px, 4.3vw, 64px);
+    font-size: calc(clamp(32px, 4.3vw, 64px) * var(--lyric-scale));
   }
 
   /* Theme: MINIMAL */
@@ -488,7 +497,7 @@ internal object CastWebLyricsReceiverHtml {
     filter: blur(0px);
   }
   .stage.theme-minimal .line-main {
-    font-size: clamp(30px, 4.1vw, 60px);
+    font-size: calc(clamp(30px, 4.1vw, 60px) * var(--lyric-scale));
     font-weight: 600;
   }
 
@@ -590,6 +599,53 @@ internal object CastWebLyricsReceiverHtml {
     opacity: 1;
     pointer-events: auto;
     transform: translate3d(-50%, 0, 0);
+  }
+
+  /* Up Next preview pill (top-right during final seconds) */
+  .up-next-pill {
+    position: fixed;
+    top: 24px;
+    right: 26px;
+    z-index: 22;
+    max-width: min(44vw, 420px);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 15px;
+    border-radius: 14px;
+    background: rgba(12, 15, 22, 0.84);
+    border: 1px solid rgba(255,255,255,0.16);
+    backdrop-filter: blur(18px);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+    opacity: 0;
+    transform: translate3d(0, -10px, 0);
+    pointer-events: none;
+    transition: opacity 0.28s ease, transform 0.28s var(--ease);
+  }
+  .up-next-pill.visible {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  .up-next-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: rgba(255,255,255,0.58);
+    flex-shrink: 0;
+  }
+  .up-next-text {
+    font-size: 13px;
+    font-weight: 600;
+    color: #ffffff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  @media (max-width: 640px) {
+    .up-next-pill {
+      display: none;
+    }
   }
 
   /* Paused companion QR card (bottom-left on TV) */
@@ -717,20 +773,24 @@ internal object CastWebLyricsReceiverHtml {
       height: 100%;
     }
     .line-main {
-      font-size: clamp(22px, 6vw, 32px) !important;
+      font-size: calc(clamp(22px, 6vw, 32px) * var(--lyric-scale)) !important;
     }
     .sub {
-      font-size: 14px !important;
+      font-size: calc(14px * var(--lyric-scale)) !important;
     }
   }
 </style>
 </head>
 <body>
-  <div class="backdrop">
+  <div id="backdropEl" class="backdrop">
     <img id="bgArt" class="bg-art" alt="">
   </div>
   <div class="scrim"></div>
   <div id="osdToast" class="osd-toast"></div>
+  <div id="upNextPill" class="up-next-pill">
+    <span class="up-next-label">Up next</span>
+    <span id="upNextText" class="up-next-text"></span>
+  </div>
   <button id="audioUnlockPrompt" class="audio-unlock-prompt" type="button">&#9654; Tap or press OK to start audio</button>
   <main id="stage" class="stage theme-split no-lyrics">
     <section class="meta-col">
@@ -790,6 +850,7 @@ internal object CastWebLyricsReceiverHtml {
   var CONTROL_URL = "/receiver/" + TOKEN + "/control";
 
   var audio = document.getElementById("audio");
+  var backdropEl = document.getElementById("backdropEl");
   var stage = document.getElementById("stage");
   var bgArt = document.getElementById("bgArt");
   var coverArt = document.getElementById("coverArt");
@@ -808,6 +869,8 @@ internal object CastWebLyricsReceiverHtml {
   var themeBtns = companionBar.querySelectorAll(".theme-btn");
   var osdToast = document.getElementById("osdToast");
   var audioUnlockPrompt = document.getElementById("audioUnlockPrompt");
+  var upNextPill = document.getElementById("upNextPill");
+  var upNextText = document.getElementById("upNextText");
   var pausedQrCard = document.getElementById("pausedQrCard");
   var pausedQrImg = document.getElementById("pausedQrImg");
   if (!READ_ONLY && pausedQrImg) {
@@ -816,13 +879,21 @@ internal object CastWebLyricsReceiverHtml {
 
   var VALID_THEMES = { split: true, full_lyrics: true, minimal: true, vinyl: true };
 
+  var FONT_SCALE_FACTORS = { small: 0.84, normal: 1, large: 1.22 };
+
   var state = {
     gen: -1,
     mediaGen: -1,
     cmdSeq: 0,
     themeSeq: -1,
     lyricsSeq: -1,
+    volumeSeq: -1,
+    volume: 1,
     theme: "split",
+    fontScale: "normal",
+    upNextTitle: "",
+    upNextArtist: "",
+    pausedSinceAt: null,
     durationMs: 0,
     offsetMs: 0,
     hasSynced: false,
@@ -891,6 +962,42 @@ internal object CastWebLyricsReceiverHtml {
       themeBtns[b].addEventListener("click", function() {
         applyTheme(this.getAttribute("data-theme"));
       });
+    }
+  }
+
+  function resetDimTimer() {
+    state.pausedSinceAt = null;
+    if (stage) stage.classList.remove("is-dimmed");
+    if (backdropEl) backdropEl.classList.remove("is-dimmed");
+  }
+
+  function applyFontScale(nextScale) {
+    var safe = FONT_SCALE_FACTORS[nextScale] ? nextScale : "normal";
+    state.fontScale = safe;
+    document.documentElement.style.setProperty("--lyric-scale", String(FONT_SCALE_FACTORS[safe]));
+    if (state.hasSynced && state.activeLineIdx >= 0) {
+      requestAnimationFrame(function() {
+        centerActiveLine(state.activeLineIdx);
+      });
+    }
+  }
+
+  function applyVolume(vol, showToast) {
+    if (READ_ONLY || typeof vol !== "number" || !Number.isFinite(vol)) return;
+    var clamped = Math.min(1, Math.max(0, vol));
+    state.volume = clamped;
+    audio.volume = clamped;
+    audio.muted = clamped <= 0.001;
+    if (showToast) {
+      showOsd("Volume " + Math.round(clamped * 100) + "%");
+    }
+  }
+
+  function updateUpNextMeta(data) {
+    state.upNextTitle = (data && data.upNextTitle) ? String(data.upNextTitle) : "";
+    state.upNextArtist = (data && data.upNextArtist) ? String(data.upNextArtist) : "";
+    if (upNextText) {
+      upNextText.textContent = state.upNextArtist ? (state.upNextTitle + " \u00b7 " + state.upNextArtist) : state.upNextTitle;
     }
   }
 
@@ -1031,9 +1138,19 @@ internal object CastWebLyricsReceiverHtml {
     state.audioRetries = 0;
     state.lastAudioPosSec = (data.positionMs || 0) / 1000;
 
-    if (data.theme && data.themeSeq !== state.themeSeq) {
+    resetDimTimer();
+    if (data.themeSeq !== undefined && data.themeSeq !== state.themeSeq) {
       state.themeSeq = data.themeSeq || 0;
-      applyTheme(data.theme);
+      if (data.theme) applyTheme(data.theme);
+      if (data.fontScale) applyFontScale(data.fontScale);
+    } else {
+      if (data.theme) applyTheme(data.theme);
+      if (data.fontScale) applyFontScale(data.fontScale);
+    }
+    updateUpNextMeta(data);
+    if (!READ_ONLY && data.volumeSeq !== undefined) {
+      state.volumeSeq = data.volumeSeq;
+      if (typeof data.volume === "number") applyVolume(data.volume, false);
     }
 
     var trackTitle = data.title || "Metrolist";
@@ -1317,6 +1434,7 @@ internal object CastWebLyricsReceiverHtml {
       "&cmd=" + encodeURIComponent(state.cmdSeq) +
       "&theme=" + encodeURIComponent(state.themeSeq) +
       "&lyrics=" + encodeURIComponent(state.lyricsSeq) +
+      "&vol=" + encodeURIComponent(state.volumeSeq) +
       (READ_ONLY ? "&readonly=1" : "");
     var opts = { cache: "no-store" };
     if (ctrl) opts.signal = ctrl.signal;
@@ -1334,9 +1452,18 @@ internal object CastWebLyricsReceiverHtml {
         if (data.gen !== state.gen) {
           applyTrack(data);
         } else {
-          if (data.theme && data.themeSeq !== state.themeSeq) {
+          if (data.themeSeq !== undefined && data.themeSeq !== state.themeSeq) {
             state.themeSeq = data.themeSeq || 0;
-            applyTheme(data.theme);
+            if (data.theme) applyTheme(data.theme);
+            if (data.fontScale) applyFontScale(data.fontScale);
+            updateUpNextMeta(data);
+          }
+          if (!READ_ONLY && data.volumeSeq !== undefined && data.volumeSeq !== state.volumeSeq) {
+            var hadVolume = state.volumeSeq >= 0;
+            state.volumeSeq = data.volumeSeq;
+            if (typeof data.volume === "number") {
+              applyVolume(data.volume, hadVolume);
+            }
           }
           if (data.lyrics && data.lyricsSeq !== undefined && data.lyricsSeq !== state.lyricsSeq) {
             state.lyricsSeq = data.lyricsSeq;
@@ -1473,6 +1600,24 @@ internal object CastWebLyricsReceiverHtml {
       pausedQrCard.classList.toggle("visible", showPausedQr);
     }
 
+    if (upNextPill) {
+      var remainingMs = durMs > 0 ? (durMs - posMs) : 0;
+      var showUpNext = !READ_ONLY && state.gen > 0 && Boolean(state.upNextTitle) && durMs > 20000 && remainingMs <= 12000 && remainingMs > 400 && !ended;
+      upNextPill.classList.toggle("visible", showUpNext);
+    }
+
+    if (!READ_ONLY && state.gen > 0 && !playing && !buffering) {
+      var nowDim = performance.now();
+      if (state.pausedSinceAt === null) {
+        state.pausedSinceAt = nowDim;
+      } else if (nowDim - state.pausedSinceAt >= 20000) {
+        stage.classList.add("is-dimmed");
+        if (backdropEl) backdropEl.classList.add("is-dimmed");
+      }
+    } else {
+      resetDimTimer();
+    }
+
     timeCurrentEl.textContent = formatMs(posMs);
     if (durMs > 0) {
       timeTotalEl.textContent = formatMs(durMs);
@@ -1524,7 +1669,10 @@ internal object CastWebLyricsReceiverHtml {
     requestAnimationFrame(tick);
   }
 
+  document.addEventListener("keydown", resetDimTimer);
+  document.addEventListener("pointerdown", resetDimTimer);
   applyTheme("split");
+  applyFontScale("normal");
   pollState();
   setInterval(pollState, READ_ONLY ? 850 : 500);
   if (!READ_ONLY) {

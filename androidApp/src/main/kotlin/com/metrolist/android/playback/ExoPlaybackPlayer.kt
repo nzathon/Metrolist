@@ -60,8 +60,10 @@ import com.metrolist.shared.equalizer.EqualizerProfiles
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.isPodcast
+import com.metrolist.shared.model.isVideoSong
 import com.metrolist.shared.playback.MusicQueue
 import com.metrolist.shared.playback.MusicQueueSnapshot
+import com.metrolist.shared.playback.nextForwardPlayableQueueIndex
 import com.metrolist.shared.playback.PlaybackFailure
 import com.metrolist.shared.playback.PlaybackFailureCategory
 import com.metrolist.shared.playback.PlaybackFailureClassifier
@@ -1624,6 +1626,19 @@ class ExoPlaybackPlayer(
     override var startPreloadedNextAtEof: ((Long) -> Unit)? = null
 
     override fun skipToNext(resumePlayback: Boolean) {
+        val skipVideos = Settings.shared.skipVideoTracksInQueue
+        if (skipVideos) {
+            val songs = queue.items.value
+            val currentIdx = queue.currentIndex.value
+            val targetIdx = nextForwardPlayableQueueIndex(songs, currentIdx, skipVideoTracks = true)
+            if (targetIdx == null) {
+                return
+            }
+            if (targetIdx != currentIdx + 1) {
+                request(queue.skipTo(targetIdx), resumePlayback = resumePlayback)
+                return
+            }
+        }
         if (resumePlayback && nextStarted && skipDuringCrossfade?.invoke() == true) return
         advanceWithPreloadedNext(
             ready =

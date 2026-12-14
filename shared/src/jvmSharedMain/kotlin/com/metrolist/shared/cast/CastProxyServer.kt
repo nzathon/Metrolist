@@ -153,7 +153,10 @@ internal class CastProxyServer(
         val cmdSeq: Long = 0L,
         val themeSeq: Long = 0L,
         val lyricsSeq: Long = 0L,
+        val volumeSeq: Long = 0L,
+        val volume: Float = 1f,
         val theme: String = CastWebLyricsTheme.SPLIT.storageValue,
+        val fontScale: String = CastWebLyricsFontScale.NORMAL.storageValue,
         val command: String? = null,
         val seekPositionMs: Long = 0L,
         val autoplay: Boolean = false,
@@ -162,6 +165,8 @@ internal class CastProxyServer(
         val title: String = "",
         val artist: String? = null,
         val album: String? = null,
+        val upNextTitle: String? = null,
+        val upNextArtist: String? = null,
         val artworkUrl: String? = null,
         val localArtworkFile: File? = null,
         val durationMs: Long = 0L,
@@ -264,8 +269,11 @@ internal class CastProxyServer(
         autoplay: Boolean,
         mediaGeneration: Long,
         theme: CastWebLyricsTheme = CastWebLyricsTheme.SPLIT,
+        fontScale: CastWebLyricsFontScale = CastWebLyricsFontScale.NORMAL,
+        volume: Float = webSnapshot.volume,
     ) {
         val relativeAudio = runCatching { URI(audioUrl).rawPath }.getOrNull()?.takeIf { it.isNotBlank() } ?: audioUrl
+        val clampedVol = volume.coerceIn(0f, 1f)
         synchronized(webStateLock) {
             webSnapshot =
                 webSnapshot.copy(
@@ -273,7 +281,10 @@ internal class CastProxyServer(
                     mediaGeneration = mediaGeneration,
                     themeSeq = webSnapshot.themeSeq + 1L,
                     lyricsSeq = webSnapshot.lyricsSeq + 1L,
+                    volumeSeq = webSnapshot.volumeSeq + 1L,
+                    volume = clampedVol,
                     theme = theme.storageValue,
+                    fontScale = fontScale.storageValue,
                     command = null,
                     seekPositionMs = 0L,
                     autoplay = autoplay,
@@ -282,6 +293,8 @@ internal class CastProxyServer(
                     title = media.title,
                     artist = media.artist,
                     album = media.album,
+                    upNextTitle = media.upNextTitle,
+                    upNextArtist = media.upNextArtist,
                     artworkUrl = media.artworkUrl,
                     localArtworkFile = media.localArtworkPath?.let(::File)?.takeIf { it.isFile && it.canRead() },
                     durationMs = media.durationMs.coerceAtLeast(0L),
@@ -296,6 +309,43 @@ internal class CastProxyServer(
             webSnapshot =
                 webSnapshot.copy(
                     theme = theme.storageValue,
+                    themeSeq = webSnapshot.themeSeq + 1L,
+                )
+        }
+    }
+
+    fun updateWebReceiverFontScale(fontScale: CastWebLyricsFontScale) {
+        synchronized(webStateLock) {
+            if (webSnapshot.fontScale == fontScale.storageValue) return
+            webSnapshot =
+                webSnapshot.copy(
+                    fontScale = fontScale.storageValue,
+                    themeSeq = webSnapshot.themeSeq + 1L,
+                )
+        }
+    }
+
+    fun updateWebReceiverVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        synchronized(webStateLock) {
+            webSnapshot =
+                webSnapshot.copy(
+                    volume = clamped,
+                    volumeSeq = webSnapshot.volumeSeq + 1L,
+                )
+        }
+    }
+
+    fun updateWebReceiverUpNext(
+        title: String?,
+        artist: String?,
+    ) {
+        synchronized(webStateLock) {
+            if (webSnapshot.upNextTitle == title && webSnapshot.upNextArtist == artist) return
+            webSnapshot =
+                webSnapshot.copy(
+                    upNextTitle = title,
+                    upNextArtist = artist,
                     themeSeq = webSnapshot.themeSeq + 1L,
                 )
         }
@@ -785,6 +835,7 @@ internal class CastProxyServer(
                 val clientCmd = params["cmd"]?.toLongOrNull()
                 val clientTheme = params["theme"]?.toLongOrNull()
                 val clientLyrics = params["lyrics"]?.toLongOrNull()
+                val clientVol = params["vol"]?.toLongOrNull()
                 val snapshot = synchronized(webStateLock) { webSnapshot }
                 val jsonText =
                     when {
@@ -799,10 +850,12 @@ internal class CastProxyServer(
                             clientCmd != null &&
                             clientTheme != null &&
                             clientLyrics != null &&
+                            clientVol != null &&
                             clientGen == snapshot.gen &&
                             clientCmd == snapshot.cmdSeq &&
                             clientTheme == snapshot.themeSeq &&
-                            clientLyrics == snapshot.lyricsSeq ->
+                            clientLyrics == snapshot.lyricsSeq &&
+                            clientVol == snapshot.volumeSeq ->
                             """{"unchanged":true}"""
                         else -> serializeWebSnapshot(snapshot)
                     }
@@ -935,6 +988,9 @@ internal class CastProxyServer(
             put("gen", snapshot.gen)
             put("themeSeq", snapshot.themeSeq)
             put("theme", snapshot.theme)
+            put("fontScale", snapshot.fontScale)
+            snapshot.upNextTitle?.let { put("upNextTitle", it) }
+            snapshot.upNextArtist?.let { put("upNextArtist", it) }
             put("playback", buildPlaybackJson(snapshot))
         }.toString()
 
@@ -945,7 +1001,12 @@ internal class CastProxyServer(
             put("cmdSeq", snapshot.cmdSeq)
             put("themeSeq", snapshot.themeSeq)
             put("lyricsSeq", snapshot.lyricsSeq)
+            put("volumeSeq", snapshot.volumeSeq)
+            put("volume", snapshot.volume)
             put("theme", snapshot.theme)
+            put("fontScale", snapshot.fontScale)
+            snapshot.upNextTitle?.let { put("upNextTitle", it) }
+            snapshot.upNextArtist?.let { put("upNextArtist", it) }
             put("playback", buildPlaybackJson(snapshot))
             snapshot.command?.let { put("command", it) }
             put("seekPositionMs", snapshot.seekPositionMs)

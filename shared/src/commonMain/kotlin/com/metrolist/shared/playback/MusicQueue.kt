@@ -1,6 +1,7 @@
 package com.metrolist.shared.playback
 
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.isVideoSong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -545,4 +546,36 @@ data class QueueRemoval(
 ) {
     internal var undoIdentity: Any? = null
     internal var autoAdvancedEntryKey: Long? = null
+}
+
+
+fun nextForwardPlayableQueueIndex(
+    songs: List<SongItem>,
+    currentIndex: Int,
+    skipVideoTracks: Boolean = false,
+): Int? {
+    if (songs.isEmpty() || currentIndex !in songs.indices) return null
+    val forwardIndices = (currentIndex + 1)..songs.lastIndex
+    if (!skipVideoTracks) {
+        return forwardIndices.firstOrNull()
+    }
+    forwardIndices.firstOrNull { !songs[it].isVideoSong }?.let { return it }
+    if (songs.none { !it.isVideoSong }) {
+        return forwardIndices.firstOrNull()
+    }
+    return null
+}
+
+fun nextPlayableQueueIndex(
+    songs: List<SongItem>,
+    currentIndex: Int,
+    repeatAll: Boolean = false,
+    skipVideoTracks: Boolean = false,
+): Int? {
+    nextForwardPlayableQueueIndex(songs, currentIndex, skipVideoTracks)?.let { return it }
+    if (!repeatAll || songs.isEmpty() || currentIndex !in songs.indices) return null
+    if (skipVideoTracks) {
+        (0..currentIndex).firstOrNull { !songs[it].isVideoSong }?.let { return it }
+    }
+    return 0
 }

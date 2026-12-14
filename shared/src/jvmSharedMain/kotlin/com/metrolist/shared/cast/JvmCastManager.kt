@@ -79,6 +79,8 @@ class JvmCastManager(
     private val streamResolver: () -> StreamResolver? = { GlobalYouTubeRepository.streamResolver },
     private val onOpenTvReceiverUrl: (suspend (device: CastDevice, url: String) -> Boolean)? = null,
     private val onCloseTvReceiver: (suspend (device: CastDevice) -> Unit)? = null,
+    private val onGetTvReceiverVolume: (suspend (device: CastDevice) -> Float?)? = null,
+    private val onSetTvReceiverVolume: (suspend (device: CastDevice, volume: Float) -> Boolean)? = null,
     private val fallbackTvReceiverDevices: (() -> List<CastDevice>)? = null,
 ) {
     private var mdnsDiscovery: MdnsCastDiscovery? = null
@@ -137,6 +139,21 @@ class JvmCastManager(
                 (session as? WebLyricsCastSession)?.setTheme(theme)
             }
         }
+
+    private val webFontScaleJob =
+        scope.launch {
+            snapshotFlow { settings.castWebLyricsFontScale }.collect { scale ->
+                (session as? WebLyricsCastSession)?.setFontScale(scale)
+            }
+        }
+
+    fun updateWebUpNext(
+        title: String?,
+        artist: String?,
+    ) {
+        if (!_state.value.isConnected) return
+        (session as? WebLyricsCastSession)?.updateUpNext(title, artist)
+    }
 
     fun startDiscovery() {
         if (!settings.castEnabled || !discovering.compareAndSet(false, true)) return
@@ -253,7 +270,7 @@ class JvmCastManager(
                 }
                 var stage = "resolve_receiver"
                 try {
-                    val (nextProxy, nextSession) =
+                    val (nextProxy, nextSession, initialTvVolume) =
                         withContext(Dispatchers.IO) {
                             val localAddress: InetAddress
                             val receiverAddress: InetAddress
@@ -282,6 +299,12 @@ class JvmCastManager(
                                     proxyOwnsMedia = true
                                 }
                             stage = "create_session"
+                            val initialTvVolume =
+                                if (device.isTvReceiver) {
+                                    runCatching { onGetTvReceiverVolume?.invoke(device) }.getOrNull()
+                                } else {
+                                    null
+                                }
                             val nextSession: CastSession =
                                 when (device.protocol) {
                                     CastProtocol.FCAST -> FcastSession(scope, receiverAddress, device.port, appVersion)
@@ -295,6 +318,7 @@ class JvmCastManager(
                                                 proxy = nextProxy,
                                                 appId = customAppId.ifBlank { GoogleCastWebLyricsSession.DEFAULT_DASHCAST_APP_ID },
                                                 initialTheme = settings.castWebLyricsTheme,
+                                                initialFontScale = settings.castWebLyricsFontScale,
                                             )
                                         } else {
                                             GoogleCastSession(scope, receiverAddress, device.port)
@@ -305,10 +329,12 @@ class JvmCastManager(
                                             scope = scope,
                                             proxy = nextProxy,
                                             initialTheme = settings.castWebLyricsTheme,
+                                            initialFontScale = settings.castWebLyricsFontScale,
+                                            useExternalHardwareVolume = initialTvVolume != null,
                                         )
                                 }
                             session = nextSession
-                            nextProxy to nextSession
+                            Triple(nextProxy, nextSession, initialTvVolume)
                         }
                     if (!settings.castEnabled || !shouldCommit()) {
                         disconnectLocked(stopRemote = false)
@@ -320,7 +346,7 @@ class JvmCastManager(
                         media = media,
                         positionMs = positionMs.coerceAtLeast(0L),
                         autoplay = autoplay,
-                        volume = volume.coerceIn(0f, 1f),
+                        volume = initialTvVolume ?: volume.coerceIn(0f, 1f),
                         mediaGeneration = nextMediaGeneration,
                     )
                     if (!settings.castEnabled || !shouldCommit()) {
@@ -581,7 +607,19 @@ class JvmCastManager(
             _state.value = _state.value.copy(positionMs = targetMs, seekGeneration = _state.value.seekGeneration + 1L)
         }
 
-    suspend fun setVolume(volume: Float) = control { it.setVolume(volume.coerceIn(0f, 1f)) }
+    suspend fun setVolume(volume: Float) =
+        control { activeSession ->
+            val clamped = volume.coerceIn(0f, 1f)
+            val device = _state.value.device
+            if (device?.isTvReceiver == true && onSetTvReceiverVolume != null) {
+                val handled = withContext(Dispatchers.IO) { runCatching { onSetTvReceiverVolume.invoke(device, clamped) }.getOrDefault(false) }
+                if (handled) {
+                    (activeSession as? LocalWebCastSession)?.setHardwareVolumeState(clamped)
+                    return@control
+                }
+            }
+            activeSession.setVolume(clamped)
+        }
 
     suspend fun disconnect(stopRemote: Boolean = true) {
         operationLock.withLock { disconnectLocked(stopRemote) }
@@ -590,6 +628,7 @@ class JvmCastManager(
     suspend fun release() {
         enabledJob.cancelAndJoin()
         webThemeJob.cancelAndJoin()
+        webFontScaleJob.cancelAndJoin()
         stopDiscovery()
         discoveryJob?.join()
         disconnect()
@@ -599,6 +638,7 @@ class JvmCastManager(
     fun closeImmediately() {
         enabledJob.cancel()
         webThemeJob.cancel()
+        webFontScaleJob.cancel()
         stopDiscovery()
         streamRequestJob?.cancel()
         streamRequestJob = null
@@ -969,7 +1009,12 @@ class JvmCastManager(
     ) {
         val discovered =
             withContext(Dispatchers.IO) {
-                val found = linkedMapOf<String, CastDevice>()
+                data class TvCandidate(
+                    val device: CastDevice,
+                    val reportedDeviceId: String?,
+                    val fromUdp: Boolean,
+                )
+                val candidates = mutableListOf<TvCandidate>()
                 val query = "METROLIST_TV_DISCOVER".toByteArray(Charsets.UTF_8)
                 val localIpv4 = addresses.filterIsInstance<Inet4Address>().distinct()
                 localIpv4.forEach { localAddress ->
@@ -1015,26 +1060,48 @@ class JvmCastManager(
                                 val json = runCatching { Json.parseToJsonElement(payload).jsonObject }.getOrNull()
                                 val name = json?.get("name")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "Android TV"
                                 val port = json?.get("port")?.jsonPrimitive?.intOrNull ?: TV_RECEIVER_CONTROL_PORT
+                                val reportedDeviceId = json?.get("deviceId")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                                 val deviceId = "$TV_RECEIVER_DEVICE_ID_PREFIX$host"
-                                found[deviceId] =
-                                    CastDevice(
-                                        id = deviceId,
-                                        name = name,
-                                        protocol = CastProtocol.LOCAL_WEB,
-                                        host = host,
-                                        port = port,
-                                        endpoint = "$TV_RECEIVER_ENDPOINT_PREFIX$host:$port",
+                                candidates +=
+                                    TvCandidate(
+                                        device =
+                                            CastDevice(
+                                                id = deviceId,
+                                                name = name,
+                                                protocol = CastProtocol.LOCAL_WEB,
+                                                host = host,
+                                                port = port,
+                                                endpoint = "$TV_RECEIVER_ENDPOINT_PREFIX$host:$port",
+                                            ),
+                                        reportedDeviceId = reportedDeviceId,
+                                        fromUdp = true,
                                     )
                             }
                         }
                     }
                 }
-                fallbackTvReceiverDevices?.invoke().orEmpty().forEach { fallback ->
-                    if (fallback.id !in found) {
-                        found[fallback.id] = fallback
+                val deduped = linkedMapOf<String, TvCandidate>()
+                for (candidate in candidates) {
+                    val key = candidate.reportedDeviceId?.let { "id:$it" } ?: "name:${candidate.device.name.trim().lowercase()}:${candidate.device.port}"
+                    val existing = deduped[key]
+                    if (existing == null || tvCandidateRank(candidate.device, candidate.fromUdp) < tvCandidateRank(existing.device, existing.fromUdp)) {
+                        deduped[key] = candidate
                     }
                 }
-                found.values.toList()
+                fallbackTvReceiverDevices?.invoke().orEmpty().forEach { fallback ->
+                    val nameKey = "name:${fallback.name.trim().lowercase()}:${fallback.port}"
+                    val matchingKey =
+                        deduped.entries.firstOrNull { (_, existing) ->
+                            existing.device.id == fallback.id ||
+                                (existing.device.name.trim().lowercase() == fallback.name.trim().lowercase() &&
+                                    existing.device.port == fallback.port)
+                        }?.key ?: nameKey
+                    val existing = deduped[matchingKey]
+                    if (existing == null || tvCandidateRank(fallback, fromUdp = false) < tvCandidateRank(existing.device, existing.fromUdp)) {
+                        deduped[matchingKey] = TvCandidate(fallback, reportedDeviceId = existing?.reportedDeviceId, fromUdp = false)
+                    }
+                }
+                deduped.values.map { it.device }
             }
         synchronized(devicesLock) {
             if (!settings.castEnabled || !discovering.get() || generation != discoveryGeneration.get()) return
@@ -1097,6 +1164,21 @@ class JvmCastManager(
 internal fun MutableMap<String, CastDevice>.replaceDlnaDevices(discovered: List<CastDevice>) {
     entries.removeAll { it.value.protocol == CastProtocol.DLNA || it.value.protocol == CastProtocol.SONOS }
     discovered.forEach { put(it.id, it) }
+}
+
+private fun tvCandidateRank(
+    device: CastDevice,
+    fromUdp: Boolean,
+): Int {
+    val cleanHost = device.host.substringBefore('%').trim()
+    val addressRank =
+        if (!cleanHost.contains(':')) {
+            val addr = runCatching { InetAddress.getByName(cleanHost) }.getOrNull()
+            if (addr is Inet4Address && addr.isSiteLocalAddress) 0 else 1
+        } else {
+            2
+        }
+    return addressRank * 2 + if (fromUdp) 0 else 1
 }
 
 internal fun MutableMap<String, CastDevice>.replaceTvReceiverDevices(discovered: List<CastDevice>) {

@@ -18,6 +18,13 @@ import kotlin.time.TimeSource
 internal interface WebLyricsCastSession : CastSession {
     fun setTheme(theme: CastWebLyricsTheme)
 
+    fun setFontScale(fontScale: CastWebLyricsFontScale)
+
+    fun updateUpNext(
+        title: String?,
+        artist: String?,
+    )
+
     fun updateLyrics(
         expectedMediaGeneration: Long,
         lyrics: CastWebLyricsPayload,
@@ -28,6 +35,8 @@ internal class LocalWebCastSession(
     private val scope: CoroutineScope,
     private val proxy: CastProxyServer,
     initialTheme: CastWebLyricsTheme = CastWebLyricsTheme.SPLIT,
+    initialFontScale: CastWebLyricsFontScale = CastWebLyricsFontScale.NORMAL,
+    private val useExternalHardwareVolume: Boolean = false,
 ) : WebLyricsCastSession {
     private val _state = MutableStateFlow(CastSessionState())
     override val state: StateFlow<CastSessionState> = _state.asStateFlow()
@@ -44,6 +53,9 @@ internal class LocalWebCastSession(
 
     @Volatile
     private var currentTheme = initialTheme
+
+    @Volatile
+    private var currentFontScale = initialFontScale
 
     @Volatile
     private var mediaGeneration = 0L
@@ -70,6 +82,8 @@ internal class LocalWebCastSession(
             autoplay = autoplay,
             mediaGeneration = mediaGeneration,
             theme = currentTheme,
+            fontScale = currentFontScale,
+            volume = if (useExternalHardwareVolume) 1f else clampedVol,
         )
         synchronized(stateLock) {
             check(!closed)
@@ -97,6 +111,31 @@ internal class LocalWebCastSession(
         currentTheme = theme
         if (!closed) {
             proxy.updateWebReceiverTheme(theme)
+        }
+    }
+
+    override fun setFontScale(fontScale: CastWebLyricsFontScale) {
+        currentFontScale = fontScale
+        if (!closed) {
+            proxy.updateWebReceiverFontScale(fontScale)
+        }
+    }
+
+    override fun updateUpNext(
+        title: String?,
+        artist: String?,
+    ) {
+        if (!closed) {
+            proxy.updateWebReceiverUpNext(title, artist)
+        }
+    }
+
+    fun setHardwareVolumeState(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        synchronized(stateLock) {
+            if (!closed) {
+                _state.value = _state.value.copy(volume = clamped)
+            }
         }
     }
 
@@ -192,6 +231,11 @@ internal class LocalWebCastSession(
 
     override suspend fun setVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
+        if (!closed && !useExternalHardwareVolume) {
+            withContext(Dispatchers.IO) {
+                proxy.updateWebReceiverVolume(clamped)
+            }
+        }
         synchronized(stateLock) {
             if (!closed) {
                 _state.value = _state.value.copy(volume = clamped)

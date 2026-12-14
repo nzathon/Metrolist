@@ -49,6 +49,7 @@ internal class GoogleCastWebLyricsSession(
     private val proxy: CastProxyServer,
     private val appId: String = DEFAULT_DASHCAST_APP_ID,
     initialTheme: CastWebLyricsTheme = CastWebLyricsTheme.SPLIT,
+    initialFontScale: CastWebLyricsFontScale = CastWebLyricsFontScale.NORMAL,
 ) : WebLyricsCastSession {
     private val json = Json { ignoreUnknownKeys = true }
     private val sourceId = "sender-${Random.nextInt().toUInt()}"
@@ -83,6 +84,9 @@ internal class GoogleCastWebLyricsSession(
     private var currentTheme = initialTheme
 
     @Volatile
+    private var currentFontScale = initialFontScale
+
+    @Volatile
     private var mediaGeneration = 0L
 
     @Volatile
@@ -111,6 +115,7 @@ internal class GoogleCastWebLyricsSession(
             autoplay = autoplay,
             mediaGeneration = mediaGeneration,
             theme = currentTheme,
+            fontScale = currentFontScale,
         )
         synchronized(stateLock) {
             check(!closed)
@@ -143,6 +148,22 @@ internal class GoogleCastWebLyricsSession(
         currentTheme = theme
         if (!closed) {
             proxy.updateWebReceiverTheme(theme)
+        }
+    }
+
+    override fun setFontScale(fontScale: CastWebLyricsFontScale) {
+        currentFontScale = fontScale
+        if (!closed) {
+            proxy.updateWebReceiverFontScale(fontScale)
+        }
+    }
+
+    override fun updateUpNext(
+        title: String?,
+        artist: String?,
+    ) {
+        if (!closed) {
+            proxy.updateWebReceiverUpNext(title, artist)
         }
     }
 

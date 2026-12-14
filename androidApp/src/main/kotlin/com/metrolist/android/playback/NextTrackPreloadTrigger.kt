@@ -1,6 +1,8 @@
 package com.metrolist.android.playback
 
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.isVideoSong
+import com.metrolist.shared.settings.Settings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -32,7 +34,13 @@ internal fun nextTrackPreloadTriggers(
         invalidation,
     ) { position, currentIndex, songs, mode, generation ->
         val instanceId = currentPlaybackInstanceId()
-        val nextVideoId = nextQueuedIndex(songs.size, currentIndex, mode, hasMore())?.let { songs[it].id }
+        val nextIndex = nextQueuedIndex(songs.size, currentIndex, mode, hasMore())
+        val candidateSong = nextIndex?.let { songs.getOrNull(it) }
+        val skipPreloadForVideo =
+            Settings.shared.skipVideoTracksInQueue &&
+                candidateSong?.isVideoSong == true &&
+                songs.any { !it.isVideoSong }
+        val nextVideoId = candidateSong?.takeUnless { skipPreloadForVideo }?.id
         NextTrackPreloadTrigger(
             currentPlaybackInstanceId = instanceId,
             nextVideoId = nextVideoId,

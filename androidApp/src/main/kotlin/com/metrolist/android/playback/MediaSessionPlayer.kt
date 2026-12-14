@@ -43,6 +43,7 @@ import com.metrolist.shared.model.playlistOccurrenceIdentity
 import com.metrolist.shared.playback.MusicQueueEntry
 import com.metrolist.shared.playback.MusicQueueSnapshot
 import com.metrolist.shared.playback.PlaybackSeekSource
+import com.metrolist.shared.playback.nextPlayableQueueIndex
 import com.metrolist.shared.playback.asManuallyAddedQueueItem
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
@@ -933,12 +934,12 @@ class MediaSessionPlayer(
 
     override fun getNextMediaItemIndex(): Int {
         val index = getCurrentMediaItemIndex()
-        val lastIndex = musicPlayer.songQueue.value.lastIndex
-        return when {
-            index < lastIndex -> index + 1
-            repeatMode.value == Player.REPEAT_MODE_ALL && lastIndex >= 0 -> 0
-            else -> C.INDEX_UNSET
-        }
+        return nextPlayableQueueIndex(
+            songs = musicPlayer.songQueue.value,
+            currentIndex = index,
+            repeatAll = repeatMode.value == Player.REPEAT_MODE_ALL,
+            skipVideoTracks = Settings.shared.skipVideoTracksInQueue,
+        ) ?: C.INDEX_UNSET
     }
 
     override fun getPreviousMediaItemIndex(): Int {
@@ -959,12 +960,17 @@ class MediaSessionPlayer(
         if (isPlaybackLockedProvider()) return
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.NEXT))) return
         if (extendPlaylistBeforeSkip()) return
-        val mode = repeatMode.value
+        val targetIndex =
+            nextPlayableQueueIndex(
+                songs = musicPlayer.songQueue.value,
+                currentIndex = musicPlayer.currentMediaItemIndex.value,
+                repeatAll = repeatMode.value == Player.REPEAT_MODE_ALL,
+                skipVideoTracks = Settings.shared.skipVideoTracksInQueue,
+            )
         val index = musicPlayer.currentMediaItemIndex.value
-        val lastIndex = musicPlayer.songQueue.value.lastIndex
-        if (mode == Player.REPEAT_MODE_ALL && index == lastIndex && lastIndex >= 0) {
-            musicPlayer.skipToQueueItem(0, resumePlayback = musicPlayer.wantsPlayback)
-        } else {
+        if (targetIndex != null && targetIndex != index + 1) {
+            musicPlayer.skipToQueueItem(targetIndex, resumePlayback = musicPlayer.wantsPlayback)
+        } else if (targetIndex != null) {
             musicPlayer.skipToNext()
         }
     }

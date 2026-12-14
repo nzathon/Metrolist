@@ -47,6 +47,8 @@ data class CastMedia(
     val queueEntry: MusicQueueEntry? = null,
     val webLyrics: CastWebLyricsPayload? = null,
     val localArtworkPath: String? = null,
+    val upNextTitle: String? = null,
+    val upNextArtist: String? = null,
 ) {
     constructor(
         song: SongItem,
@@ -56,6 +58,8 @@ data class CastMedia(
         queueEntry: MusicQueueEntry? = null,
         webLyrics: CastWebLyricsPayload? = null,
         localArtworkPath: String? = null,
+        upNextTitle: String? = null,
+        upNextArtist: String? = null,
     ) : this(
         song.title,
         artworkUrl,
@@ -70,6 +74,8 @@ data class CastMedia(
         queueEntry,
         webLyrics,
         localArtworkPath,
+        upNextTitle,
+        upNextArtist,
     )
 }
 

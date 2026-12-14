@@ -55,6 +55,7 @@ import com.metrolist.shared.cast.CastConnectionStatus
 import com.metrolist.shared.cast.CastDevice
 import com.metrolist.shared.cast.CastProtocol
 import com.metrolist.shared.cast.CastState
+import com.metrolist.shared.cast.CastWebLyricsFontScale
 import com.metrolist.shared.cast.CastWebLyricsTheme
 import com.metrolist.shared.cast.GoogleCastMode
 import com.metrolist.shared.cast.LOCAL_WEB_CAST_DEVICE_ID
@@ -83,6 +84,10 @@ import com.metrolist.shared.generated.resources.cast_web_lyrics_copied
 import com.metrolist.shared.generated.resources.cast_web_lyrics_copy_link
 import com.metrolist.shared.generated.resources.cast_web_lyrics_qr_hint
 import com.metrolist.shared.generated.resources.cast_web_lyrics_share_link
+import com.metrolist.shared.generated.resources.cast_web_lyrics_font_large
+import com.metrolist.shared.generated.resources.cast_web_lyrics_font_normal
+import com.metrolist.shared.generated.resources.cast_web_lyrics_font_size
+import com.metrolist.shared.generated.resources.cast_web_lyrics_font_small
 import com.metrolist.shared.generated.resources.cast_web_lyrics_theme
 import com.metrolist.shared.generated.resources.cast_web_lyrics_theme_full
 import com.metrolist.shared.generated.resources.cast_web_lyrics_theme_minimal
@@ -534,6 +539,7 @@ private fun WebLyricsCastControlsCard(
     val scope = rememberCoroutineScope()
     var copied by remember(companionUrl) { mutableStateOf(false) }
     val selectedTheme = Settings.shared.castWebLyricsTheme
+    val selectedFontScale = Settings.shared.castWebLyricsFontScale
 
     LaunchedEffect(copied) {
         if (copied) {
@@ -584,6 +590,31 @@ private fun WebLyricsCastControlsCard(
                     ExpressiveFilterChip(
                         selected = selectedTheme == theme,
                         onClick = { Settings.shared.castWebLyricsTheme = theme },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Text(
+                text = stringResource(Res.string.cast_web_lyrics_font_size),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CastWebLyricsFontScale.entries.forEach { scale ->
+                    val label =
+                        stringResource(
+                            when (scale) {
+                                CastWebLyricsFontScale.SMALL -> Res.string.cast_web_lyrics_font_small
+                                CastWebLyricsFontScale.NORMAL -> Res.string.cast_web_lyrics_font_normal
+                                CastWebLyricsFontScale.LARGE -> Res.string.cast_web_lyrics_font_large
+                            },
+                        )
+                    ExpressiveFilterChip(
+                        selected = selectedFontScale == scale,
+                        onClick = { Settings.shared.castWebLyricsFontScale = scale },
                         label = { Text(label) },
                     )
                 }

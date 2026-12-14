@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
@@ -19,8 +20,10 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 class ReceiverService : Service() {
     private val running = AtomicBoolean(false)
@@ -172,6 +175,22 @@ class ReceiverService : Service() {
                         closeReceiverActivity()
                         writeJsonResponse(client, 200, """{"ok":true}""")
                     }
+                    "/volume" -> {
+                        val levelParam = extractParam(query, "level") ?: extractParam(body, "level")
+                        val current =
+                            if (levelParam != null) {
+                                val parsed = levelParam.toFloatOrNull()
+                                if (parsed == null || parsed.isNaN()) {
+                                    writeJsonResponse(client, 400, """{"ok":false,"error":"invalid_level"}""")
+                                    return
+                                }
+                                setMusicVolumeNormalized(parsed)
+                            } else {
+                                currentMusicVolumeNormalized()
+                            }
+                        val formatted = String.format(Locale.US, "%.4f", current)
+                        writeJsonResponse(client, 200, """{"ok":true,"level":$formatted,"volume":$formatted}""")
+                    }
                     else -> {
                         writeJsonResponse(client, 404, """{"ok":false,"error":"not_found"}""")
                     }
@@ -225,10 +244,40 @@ class ReceiverService : Service() {
         sendBroadcast(closeBroadcast)
     }
 
+    private fun resolveDeviceId(): String =
+        runCatching {
+            Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: packageName
+
+    private fun currentMusicVolumeNormalized(): Float {
+        val audioManager = getSystemService(AudioManager::class.java) ?: return 1f
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return 1f
+        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        return (current.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+    }
+
+    private fun setMusicVolumeNormalized(level: Float): Float {
+        val audioManager = getSystemService(AudioManager::class.java) ?: return 1f
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return 1f
+        val targetIndex = (level.coerceIn(0f, 1f) * max).roundToInt().coerceIn(0, max)
+        try {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, AudioManager.FLAG_SHOW_UI)
+        } catch (_: SecurityException) {
+            runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0) }
+        }
+        return currentMusicVolumeNormalized()
+    }
+
     private fun buildPingJson(): String {
         val model = Build.MODEL.orEmpty().ifBlank { "Android TV" }
         val overlayAllowed = Settings.canDrawOverlays(this)
-        return """{"name":"${escapeJson(model)}","package":"$packageName","port":$PORT,"version":1,"overlayAllowed":$overlayAllowed}"""
+        val deviceId = resolveDeviceId()
+        val volume = String.format(Locale.US, "%.4f", currentMusicVolumeNormalized())
+        return """{"name":"${escapeJson(model)}","deviceId":"${escapeJson(deviceId)}","package":"$packageName","port":$PORT,"version":2,"overlayAllowed":$overlayAllowed,"volumeControl":true,"volume":$volume}"""
     }
 
     companion object {
@@ -261,7 +310,12 @@ class ReceiverService : Service() {
             return out.toString("US-ASCII")
         }
 
-        private fun extractUrlParam(encodedPairs: String): String? {
+        private fun extractUrlParam(encodedPairs: String): String? = extractParam(encodedPairs, "url")
+
+        private fun extractParam(
+            encodedPairs: String,
+            targetKey: String,
+        ): String? {
             if (encodedPairs.isBlank()) return null
             return encodedPairs
                 .split('&')
@@ -269,7 +323,7 @@ class ReceiverService : Service() {
                     val idx = pair.indexOf('=')
                     if (idx <= 0) return@firstNotNullOfOrNull null
                     val key = pair.substring(0, idx).trim()
-                    if (key != "url") return@firstNotNullOfOrNull null
+                    if (key != targetKey) return@firstNotNullOfOrNull null
                     runCatching {
                         URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8.name()).trim()
                     }.getOrNull()

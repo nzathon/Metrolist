@@ -72,10 +72,12 @@ import com.metrolist.shared.constants.CastEnabledKey
 import com.metrolist.shared.constants.CastTvReceiverHostKey
 import com.metrolist.shared.constants.CastTvReceiverNameKey
 import com.metrolist.shared.constants.CastTvReceiverPortKey
+import com.metrolist.shared.cast.CastWebLyricsFontScale
 import com.metrolist.shared.cast.CastWebLyricsTheme
 import com.metrolist.shared.cast.GoogleCastMode
 import com.metrolist.shared.constants.CastGoogleCastModeKey
 import com.metrolist.shared.constants.CastLyricsVideoEnabledKey
+import com.metrolist.shared.constants.CastWebLyricsFontScaleKey
 import com.metrolist.shared.constants.CastWebLyricsThemeKey
 import com.metrolist.shared.constants.CastWebReceiverAppIdKey
 import com.metrolist.shared.constants.CastVolumeStepKey
@@ -237,6 +239,7 @@ import com.metrolist.shared.constants.SponsorBlockEnabledKey
 import com.metrolist.shared.constants.SupportPromptDismissedKey
 import com.metrolist.shared.constants.SupportPromptLaunchThresholdKey
 import com.metrolist.shared.constants.SupportPromptLaunchesKey
+import com.metrolist.shared.constants.SkipVideoTracksInQueueKey
 import com.metrolist.shared.constants.SwipeToRemoveFromQueueKey
 import com.metrolist.shared.constants.SwipeToRemoveSongKey
 import com.metrolist.shared.constants.SwipeToSongKey
@@ -463,6 +466,12 @@ class Settings(
         get() = CastWebLyricsTheme.fromStorage(castWebLyricsThemeRaw)
         set(value) {
             castWebLyricsThemeRaw = value.storageValue
+        }
+    private var castWebLyricsFontScaleRaw by preference(CastWebLyricsFontScaleKey, CastWebLyricsFontScale.NORMAL.storageValue)
+    var castWebLyricsFontScale: CastWebLyricsFontScale
+        get() = CastWebLyricsFontScale.fromStorage(castWebLyricsFontScaleRaw)
+        set(value) {
+            castWebLyricsFontScaleRaw = value.storageValue
         }
     var castVolumeStep by preference(CastVolumeStepKey, 5)
     var showPlayerCastButton by preference(ShowPlayerCastButtonKey, true)
@@ -839,6 +848,7 @@ class Settings(
 
     var disableLoadMoreWhenRepeatAll by preference(false)
     var preventDuplicateTracksInQueue by preference(false)
+    var skipVideoTracksInQueue by preference(SkipVideoTracksInQueueKey, false)
     var innerTubeCookie by preference("")
     var isQueueLocked by preference(true)
     var playerConfigRemoteJson by preference("")

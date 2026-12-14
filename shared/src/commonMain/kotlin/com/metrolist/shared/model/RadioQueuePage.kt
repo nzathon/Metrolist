@@ -31,11 +31,13 @@ fun buildRadioQueueRecommendations(
     generatedQueueSourceTitle: String,
     isBlocked: (SongItem) -> Boolean,
     songsOnly: Boolean = false,
+    skipVideoSongs: Boolean = false,
 ): List<SongItem> =
     songs
         .asSequence()
         .filter { it.id.isNotBlank() }
         .filterNot { songsOnly && (it.isVideoSong || it.isPodcast) }
+        .filterNot { skipVideoSongs && it.isVideoSong }
         .filterNot(isBlocked)
         .filterNot { it.id in queuedSongIds }
         .distinctBy(SongItem::id)

@@ -12,7 +12,9 @@ import dadb.InstallResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import timber.log.Timber
@@ -21,6 +23,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 data class TvReceiverInstallOutcome(
     val host: String,
@@ -264,6 +267,39 @@ object TvReceiverAdbInstaller {
             }
         }
     }
+
+    suspend fun getVolume(
+        host: String,
+        controlPort: Int,
+    ): Float? =
+        withContext(Dispatchers.IO) {
+            val cleanHost = host.trim()
+            if (cleanHost.isEmpty()) return@withContext null
+            val response =
+                sendLanControlRaw(cleanHost, controlPort, "/ping", connectTimeoutMs = 900, readTimeoutMs = 1_200)
+                    ?: return@withContext null
+            val statusLine = response.lineSequence().firstOrNull().orEmpty()
+            if (!statusLine.contains(" 200")) return@withContext null
+            val jsonBody = response.substringAfter("\r\n\r\n", "")
+            if (jsonBody.isBlank()) return@withContext null
+            runCatching {
+                val obj = Json.parseToJsonElement(jsonBody).jsonObject
+                if (obj["volumeControl"]?.jsonPrimitive?.booleanOrNull != true) return@runCatching null
+                obj["volume"]?.jsonPrimitive?.floatOrNull?.coerceIn(0f, 1f)
+            }.getOrNull()
+        }
+
+    suspend fun setVolume(
+        host: String,
+        controlPort: Int,
+        volume: Float,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val cleanHost = host.trim()
+            if (cleanHost.isEmpty()) return@withContext false
+            val formatted = String.format(Locale.US, "%.4f", volume.coerceIn(0f, 1f))
+            sendLanControlRequest(cleanHost, controlPort, "/volume?level=$formatted")
+        }
 
     private fun pingReceiverSync(
         host: String,

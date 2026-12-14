@@ -42,6 +42,19 @@ enum class CastWebLyricsTheme(
     }
 }
 
+enum class CastWebLyricsFontScale(
+    val storageValue: String,
+) {
+    SMALL("small"),
+    NORMAL("normal"),
+    LARGE("large"),
+    ;
+
+    companion object {
+        fun fromStorage(value: String?): CastWebLyricsFontScale = entries.firstOrNull { it.storageValue == value } ?: NORMAL
+    }
+}
+
 enum class CastRemoteActionType {
     PLAY,
     PAUSE,
