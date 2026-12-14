@@ -317,10 +317,10 @@ android {
     val sharedDebugKeystore = rootProject.file("androidApp/debug.keystore")
     if (sharedDebugKeystore.isFile) {
         signingConfigs.getByName("debug").apply {
-            storeFile = sharedDebugKeystore
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            this.storeFile = sharedDebugKeystore
+            this.storePassword = "android"
+            this.keyAlias = "androiddebugkey"
+            this.keyPassword = "android"
         }
     }
     if (hasReleaseSigning) {
