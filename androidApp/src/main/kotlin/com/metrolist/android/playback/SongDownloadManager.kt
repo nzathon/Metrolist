@@ -22,10 +22,13 @@ import com.metrolist.android.R
 import com.metrolist.innertubex.extraction.ContentHints
 import com.metrolist.innertubex.extraction.StreamResolveException
 import com.metrolist.innertubex.sabr.SabrProtocolException
+import com.metrolist.shared.api.isLiveLyricsVideo
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.playback.IncompleteAudioDownloadException
 import com.metrolist.shared.playback.findPlaybackHttpStatusCode
+import com.metrolist.shared.repository.LyricsRepository
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.storage.DownloadedPlaylists
@@ -50,6 +53,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import timber.log.Timber
@@ -62,8 +66,10 @@ class SongDownloadManager(
     private val context: Context,
     private val audioCacheManager: AudioCacheManager,
     private val database: MusicDatabase,
+    private val lyricsRepository: LyricsRepository? = null,
 ) {
     private val activeDownloads = ConcurrentHashMap<String, DownloadTask>()
+    private val activeLyricsPrefetches = ConcurrentHashMap.newKeySet<String>()
     private val queueLock = Any()
     private var cancellationRevision = 0L
     private val json = Json { ignoreUnknownKeys = true }
@@ -71,6 +77,7 @@ class SongDownloadManager(
     private val requestState = MutableStateFlow<List<DownloadRequest>>(emptyList())
     internal val requests = requestState.asStateFlow()
     private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val lyricsPrefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
     private val persistence =
         DownloadQueuePersistence(workerScope) { requests ->
             Settings.shared.downloadQueueJson = if (requests.isEmpty()) "" else json.encodeToString(requests)
@@ -146,7 +153,11 @@ class SongDownloadManager(
 
     suspend fun download(song: SongItem): Boolean =
         withContext(Dispatchers.IO) {
-            if (song.id.isBlank() || audioCacheManager.isDownloaded(song.id, readSpanProbe = true)) return@withContext false
+            if (song.id.isBlank()) return@withContext false
+            if (audioCacheManager.isDownloaded(song.id, readSpanProbe = true)) {
+                prefetchLyricsForDownload(song)
+                return@withContext false
+            }
             val added = enqueue(listOf(song))
             persistence.flush()
             if (added == 0) return@withContext false
@@ -159,11 +170,14 @@ class SongDownloadManager(
     ): Int =
         withContext(Dispatchers.IO) {
             val downloadedIds = audioCacheManager.downloadedIds(songs.map { it.id })
-            val validSongs =
+            val distinctSongs =
                 songs
                     .filter { it.id.isNotBlank() }
                     .distinctBy { it.id }
-                    .filterNot { it.id in downloadedIds }
+            distinctSongs
+                .filter { it.id in downloadedIds }
+                .forEach(::prefetchLyricsForDownload)
+            val validSongs = distinctSongs.filterNot { it.id in downloadedIds }
             val added = enqueue(validSongs, playlistId?.let(::trackedDownloadPlaylistId))
             persistence.flush()
             if (added > 0 && hasRunnableDownloads() && !DownloadService.start(context)) return@withContext 0
@@ -223,6 +237,39 @@ class SongDownloadManager(
             }
             added
         }
+
+    private fun prefetchLyricsForDownload(song: SongItem) {
+        if (!Settings.shared.autoDownloadLyrics) return
+        val repo = lyricsRepository ?: return
+        if (song.id.isBlank() || song.isLocal || song.isPodcast || song.id.startsWith("local_")) return
+        if (!activeLyricsPrefetches.add(song.id)) return
+        lyricsPrefetchScope.launch {
+            try {
+                withTimeoutOrNull(15_000L) {
+                    val titleQuery = song.canonicalTitle?.takeIf { it.isNotBlank() } ?: song.title
+                    val artistQuery =
+                        (song.canonicalArtists ?: song.artists)
+                            .joinToString(", ") { it.name }
+                            .ifBlank { song.customArtist.orEmpty() }
+                    val durationMs = song.duration?.takeIf { it > 0L }?.times(1_000L)
+                    repo.getLyrics(
+                        videoId = song.id,
+                        title = titleQuery,
+                        artist = artistQuery,
+                        duration = durationMs,
+                        album = song.album?.name,
+                        preferVideoProviders = isLiveLyricsVideo(song.musicVideoType, titleQuery),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.tag(TAG).d(e, "auto-download lyrics failed songId=%s", song.id)
+            } finally {
+                activeLyricsPrefetches.remove(song.id)
+            }
+        }
+    }
 
     fun isTrackingPlaylist(playlistId: String): Boolean = DownloadedPlaylists.contains(playlistId)
 
@@ -285,6 +332,7 @@ class SongDownloadManager(
                 }
                 if (audioCacheManager.isDownloaded(song.id, readSpanProbe = true)) {
                     updateRequest(song.id) { it.copy(state = DownloadQueueState.COMPLETED, updatedAt = System.currentTimeMillis()) }
+                    prefetchLyricsForDownload(song)
                     return@withContext true
                 }
                 showAggregateNotification(force = true)
@@ -324,18 +372,24 @@ class SongDownloadManager(
                         }
                     }
                 }
-                synchronized(queueLock) {
-                    if (!task.control.isCancelled) {
-                        updateRequestLocked(song.id) {
-                            it.copy(
-                                state = DownloadQueueState.COMPLETED,
-                                downloadedBytes = task.downloadedBytes,
-                                totalBytes = task.totalBytes,
-                                updatedAt = System.currentTimeMillis(),
-                            )
+                val completed =
+                    synchronized(queueLock) {
+                        val didComplete = !task.control.isCancelled
+                        if (didComplete) {
+                            updateRequestLocked(song.id) {
+                                it.copy(
+                                    state = DownloadQueueState.COMPLETED,
+                                    downloadedBytes = task.downloadedBytes,
+                                    totalBytes = task.totalBytes,
+                                    updatedAt = System.currentTimeMillis(),
+                                )
+                            }
                         }
+                        showAggregateNotification(force = true)
+                        didComplete
                     }
-                    showAggregateNotification(force = true)
+                if (completed) {
+                    prefetchLyricsForDownload(song)
                 }
             } catch (e: Exception) {
                 // A cancelled resolver flight must not cancel the queue worker while its own job is still active.

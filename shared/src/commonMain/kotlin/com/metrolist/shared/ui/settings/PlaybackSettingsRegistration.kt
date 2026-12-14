@@ -438,6 +438,14 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                     }
                 }
             }
+            if (host.platform == SettingsPlatform.ANDROID) {
+                switch(
+                    id = "autoDownloadLyrics",
+                    title = stringResource(Res.string.auto_download_lyrics),
+                    description = stringResource(Res.string.auto_download_lyrics_desc),
+                    checked = settings.autoDownloadLyrics,
+                ) { settings.autoDownloadLyrics = it }
+            }
         }
         if (host.platform != SettingsPlatform.DESKTOP) {
             group("device", stringResource(Res.string.appearance_misc)) {

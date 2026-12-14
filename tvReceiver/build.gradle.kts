@@ -59,6 +59,36 @@ android {
         versionName = "1.0.0"
     }
 
+    val sharedDebugKeystore = rootProject.file("androidApp/debug.keystore")
+    if (sharedDebugKeystore.isFile) {
+        signingConfigs.getByName("debug").apply {
+            storeFile = sharedDebugKeystore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+    val keystorePath = System.getenv("KEYSTORE_PATH") ?: ""
+    val storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+    val keyAliasName = System.getenv("KEY_ALIAS") ?: ""
+    val keyPasswordVal = System.getenv("KEY_PASSWORD") ?: ""
+    val hasForkSigning =
+        keystorePath.isNotBlank() &&
+            File(keystorePath).isFile &&
+            storePassword.isNotBlank() &&
+            keyAliasName.isNotBlank() &&
+            keyPasswordVal.isNotBlank()
+    if (hasForkSigning) {
+        signingConfigs {
+            create("fork") {
+                storeFile = File(keystorePath)
+                this.storePassword = storePassword
+                keyAlias = keyAliasName
+                keyPassword = keyPasswordVal
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
@@ -67,6 +97,9 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
+            if (hasForkSigning) {
+                signingConfig = signingConfigs["fork"]
+            }
         }
         release {
             isMinifyEnabled = false

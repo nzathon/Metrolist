@@ -291,7 +291,7 @@ android {
         applicationId = "com.metrolist.music"
         minSdk = 24
         targetSdk = 37
-        versionCode = 159
+        versionCode = 160
         versionName = appVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -309,10 +309,20 @@ android {
 
     val hasReleaseSigning =
         keystorePath.isNotBlank() &&
+            File(keystorePath).isFile &&
             storePassword.isNotBlank() &&
             keyAliasName.isNotBlank() &&
             keyPasswordVal.isNotBlank()
 
+    val sharedDebugKeystore = rootProject.file("androidApp/debug.keystore")
+    if (sharedDebugKeystore.isFile) {
+        signingConfigs.getByName("debug").apply {
+            storeFile = sharedDebugKeystore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     if (hasReleaseSigning) {
         signingConfigs {
             create("release")
@@ -353,6 +363,9 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             manifestPlaceholders["appLabel"] = "Metrolist Cast Debug"
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs["release"]
+            }
         }
     }
 

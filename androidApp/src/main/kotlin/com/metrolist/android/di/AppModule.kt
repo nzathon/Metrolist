@@ -72,6 +72,7 @@ val appModule =
                 context = androidContext(),
                 audioCacheManager = get(),
                 database = get(),
+                lyricsRepository = get(),
             )
         }
 
