@@ -592,6 +592,61 @@ internal object CastWebLyricsReceiverHtml {
     transform: translate3d(-50%, 0, 0);
   }
 
+  /* Paused companion QR card (bottom-left on TV) */
+  .paused-qr-card {
+    position: fixed;
+    left: 26px;
+    bottom: 24px;
+    z-index: 22;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px 10px 10px;
+    border-radius: 16px;
+    background: rgba(12, 15, 22, 0.86);
+    border: 1px solid rgba(255,255,255,0.16);
+    backdrop-filter: blur(18px);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.96);
+    pointer-events: none;
+    transition: opacity 0.28s ease, transform 0.28s var(--ease);
+  }
+  .paused-qr-card.visible {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  .paused-qr-img {
+    width: 84px;
+    height: 84px;
+    border-radius: 10px;
+    background: #ffffff;
+    display: block;
+    flex-shrink: 0;
+  }
+  .paused-qr-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-width: 170px;
+  }
+  .paused-qr-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffffff;
+    letter-spacing: -0.01em;
+  }
+  .paused-qr-sub {
+    font-size: 11px;
+    line-height: 1.3;
+    color: rgba(255,255,255,0.68);
+  }
+  @media (max-width: 640px) {
+    .paused-qr-card {
+      display: none;
+    }
+  }
+
   @media (max-width: 820px) {
     .stage:not(.no-lyrics),
     .stage.theme-full_lyrics,
@@ -709,6 +764,14 @@ internal object CastWebLyricsReceiverHtml {
     </section>
   </main>
 
+  <div id="pausedQrCard" class="paused-qr-card">
+    <img id="pausedQrImg" class="paused-qr-img" alt="QR Code">
+    <div class="paused-qr-meta">
+      <div class="paused-qr-title">Scan for lyrics</div>
+      <div class="paused-qr-sub">Follow live lyrics on your phone</div>
+    </div>
+  </div>
+
   <div id="companionBar" class="companion-bar">
     <button class="theme-btn" data-theme="split">Split</button>
     <button class="theme-btn" data-theme="full_lyrics">Full</button>
@@ -745,6 +808,11 @@ internal object CastWebLyricsReceiverHtml {
   var themeBtns = companionBar.querySelectorAll(".theme-btn");
   var osdToast = document.getElementById("osdToast");
   var audioUnlockPrompt = document.getElementById("audioUnlockPrompt");
+  var pausedQrCard = document.getElementById("pausedQrCard");
+  var pausedQrImg = document.getElementById("pausedQrImg");
+  if (!READ_ONLY && pausedQrImg) {
+    pausedQrImg.src = "/receiver/" + TOKEN + "/qr.svg";
+  }
 
   var VALID_THEMES = { split: true, full_lyrics: true, minimal: true, vinyl: true };
 
@@ -1227,6 +1295,18 @@ internal object CastWebLyricsReceiverHtml {
   }
 
   var pollInFlight = false;
+  var consecutivePollFailures = 0;
+  function handleDisconnectedPoll(immediate) {
+    consecutivePollFailures++;
+    if (!READ_ONLY && state.gen > 0 && (immediate || consecutivePollFailures >= 2)) {
+      state.desiredPlaying = false;
+      if (!audio.paused) audio.pause();
+      statusBadge.textContent = "Disconnected";
+    } else if (READ_ONLY && state.gen > 0 && (immediate || consecutivePollFailures >= 3)) {
+      state.companionPlaying = false;
+      statusBadge.textContent = "Disconnected";
+    }
+  }
   function pollState() {
     if (pollInFlight) return;
     pollInFlight = true;
@@ -1241,7 +1321,14 @@ internal object CastWebLyricsReceiverHtml {
     var opts = { cache: "no-store" };
     if (ctrl) opts.signal = ctrl.signal;
     fetch(url, opts)
-      .then(function(res) { return res.ok ? res.json() : null; })
+      .then(function(res) {
+        if (!res.ok) {
+          handleDisconnectedPoll(res.status === 404);
+          return null;
+        }
+        consecutivePollFailures = 0;
+        return res.json();
+      })
       .then(function(data) {
         if (!data || data.unchanged) return;
         if (data.gen !== state.gen) {
@@ -1265,7 +1352,9 @@ internal object CastWebLyricsReceiverHtml {
           }
         }
       })
-      .catch(function() {})
+      .catch(function() {
+        handleDisconnectedPoll(false);
+      })
       .then(function() {
         if (timer) clearTimeout(timer);
         pollInFlight = false;
@@ -1376,7 +1465,13 @@ internal object CastWebLyricsReceiverHtml {
     if (ended) statusBadge.textContent = "Ended";
     else if (buffering) statusBadge.textContent = "Buffering";
     else if (playing) statusBadge.textContent = READ_ONLY ? "Synced" : "Live";
+    else if (consecutivePollFailures >= 2 && state.gen > 0) statusBadge.textContent = "Disconnected";
     else statusBadge.textContent = "Paused";
+
+    if (pausedQrCard) {
+      var showPausedQr = !READ_ONLY && state.gen > 0 && !playing && !buffering && (!state.desiredPlaying || ended);
+      pausedQrCard.classList.toggle("visible", showPausedQr);
+    }
 
     timeCurrentEl.textContent = formatMs(posMs);
     if (durMs > 0) {

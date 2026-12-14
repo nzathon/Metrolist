@@ -1878,10 +1878,10 @@ class MusicService :
             }
             if (wasConnected) {
                 castPausedLocalPlayback = false
-                restoreLocalPlaybackAfterCast(remoteState.positionMs, remoteState.isPlaying)
+                restoreLocalPlaybackAfterCast(remoteState.positionMs, resumePlayback = false)
             } else if (castPausedLocalPlayback) {
                 castPausedLocalPlayback = false
-                if (!shouldPauseLocalPlaybackInBackground()) player.resume()
+                player.pause()
             }
         }
     }

@@ -6,6 +6,7 @@ import com.metrolist.shared.network.sharedHttpTransportHandlesFailures
 import com.metrolist.shared.network.sharedOkHttpClient
 import com.metrolist.shared.playback.ffmpeg.DirectMediaRedirectInterceptor
 import com.metrolist.shared.playback.ffmpeg.isTrustedDirectMediaEndpoint
+import com.metrolist.shared.ui.components.QrCodeEncoder
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.youtube.playback.PlaybackEventKind
 import com.metrolist.shared.youtube.playback.PlaybackEventLog
@@ -754,6 +755,10 @@ internal class CastProxyServer(
                 val body = CastWebLyricsReceiverHtml.render(webReceiverToken).toByteArray(Charsets.UTF_8)
                 writeBytesResponse(socket, "text/html; charset=utf-8", body, sendBody = method == "GET")
             }
+            (method == "GET" || method == "HEAD") && subPath == "qr.svg" -> {
+                val svg = buildQrSvg(companionLyricsUrl()).toByteArray(Charsets.UTF_8)
+                writeBytesResponse(socket, "image/svg+xml; charset=utf-8", svg, sendBody = method == "GET")
+            }
             (method == "GET" || method == "HEAD") && subPath == "artwork" -> {
                 val file = synchronized(webStateLock) { webSnapshot.localArtworkFile }
                 val bytes =
@@ -999,6 +1004,25 @@ internal class CastProxyServer(
                 },
             )
         }.toString()
+
+    private fun buildQrSvg(content: String): String {
+        val matrix = QrCodeEncoder.encode(content) ?: return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"/>"
+        val margin = 2
+        val total = matrix.size + margin * 2
+        val pathData =
+            buildString {
+                for (y in 0 until matrix.size) {
+                    for (x in 0 until matrix.size) {
+                        if (matrix[x, y]) {
+                            append('M').append(x + margin).append(',').append(y + margin).append("h1v1h-1z")
+                        }
+                    }
+                }
+            }
+        return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $total $total\" shape-rendering=\"crispEdges\">" +
+            "<rect width=\"$total\" height=\"$total\" fill=\"#ffffff\" rx=\"1.5\" ry=\"1.5\"/>" +
+            "<path d=\"$pathData\" fill=\"#0b0d12\"/></svg>"
+    }
 
     private fun writeBytesResponse(
         socket: Socket,
