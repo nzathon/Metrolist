@@ -251,11 +251,9 @@ class ReceiverService : Service() {
             while (out.size() < 8_192) {
                 val b = input.read()
                 if (b < 0) return if (out.size() == 0) null else out.toString("US-ASCII")
-                if (b == '
-'.code) {
+                if (b == '\n'.code) {
                     val bytes = out.toByteArray()
-                    val len = if (bytes.isNotEmpty() && bytes[bytes.lastIndex] == '
-'.code.toByte()) bytes.size - 1 else bytes.size
+                    val len = if (bytes.isNotEmpty() && bytes[bytes.lastIndex] == '\r'.code.toByte()) bytes.size - 1 else bytes.size
                     return String(bytes, 0, len, StandardCharsets.US_ASCII)
                 }
                 out.write(b)
@@ -292,15 +290,10 @@ class ReceiverService : Service() {
                 }
             val body = json.toByteArray(StandardCharsets.UTF_8)
             val headers =
-                "HTTP/1.1 $statusCode $statusText
-" +
-                    "Content-Type: application/json; charset=utf-8
-" +
-                    "Content-Length: ${body.size}
-" +
-                    "Connection: close
-
-"
+                "HTTP/1.1 $statusCode $statusText\r\n" +
+                    "Content-Type: application/json; charset=utf-8\r\n" +
+                    "Content-Length: ${body.size}\r\n" +
+                    "Connection: close\r\n\r\n"
             socket.getOutputStream().apply {
                 write(headers.toByteArray(StandardCharsets.US_ASCII))
                 write(body)
@@ -312,13 +305,11 @@ class ReceiverService : Service() {
             buildString(value.length) {
                 for (ch in value) {
                     when (ch) {
-                        '\' -> append("\\")
-                        '"' -> append("\"")
-                        '
-' -> append("\n")
-                        '
-' -> append("\r")
-                        '	' -> append("\t")
+                        '\\' -> append("\\\\")
+                        '"' -> append("\\\"")
+                        '\n' -> append("\\n")
+                        '\r' -> append("\\r")
+                        '\t' -> append("\\t")
                         else -> append(ch)
                     }
                 }

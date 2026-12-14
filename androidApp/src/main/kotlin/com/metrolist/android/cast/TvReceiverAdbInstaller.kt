@@ -270,9 +270,7 @@ object TvReceiverAdbInstaller {
         port: Int,
     ): String? {
         val response = sendLanControlRaw(host, port, "/ping", connectTimeoutMs = 900, readTimeoutMs = 1_200) ?: return null
-        val jsonBody = response.substringAfter("
-
-", "")
+        val jsonBody = response.substringAfter("\r\n\r\n", "")
         if (jsonBody.isBlank()) return null
         return runCatching {
             Json
@@ -307,13 +305,9 @@ object TvReceiverAdbInstaller {
                 socket.connect(InetSocketAddress(host, port), connectTimeoutMs)
                 socket.soTimeout = readTimeoutMs
                 val req =
-                    "GET $path HTTP/1.1
-" +
-                        "Host: $host:$port
-" +
-                        "Connection: close
-
-"
+                    "GET $path HTTP/1.1\r\n" +
+                        "Host: $host:$port\r\n" +
+                        "Connection: close\r\n\r\n"
                 socket.getOutputStream().apply {
                     write(req.toByteArray(StandardCharsets.US_ASCII))
                     flush()

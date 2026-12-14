@@ -89,7 +89,7 @@ fun TvReceiverAdbDialog(
                     text =
                         "Installs the headless Metrolist WebView receiver directly to your Android TV over Wi-Fi ADB. " +
                             "No TV launcher icon is added. Enable USB Debugging in TV Developer Options and accept " +
-                            ""Always allow" on the TV screen when prompted.",
+                            "\"Always allow\" on the TV screen when prompted.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -306,7 +306,7 @@ private fun formatAdbFailure(error: Throwable): String {
     return when {
         error is SocketTimeoutException || msg.contains("timed out", ignoreCase = true) ->
             "Timed out waiting for TV response. Make sure the TV is awake on the same Wi-Fi and accept any " +
-                ""Allow USB debugging?" prompt on your TV."
+                "\"Allow USB debugging?\" prompt on your TV."
         msg.contains("Connection refused", ignoreCase = true) || msg.contains("ECONNREFUSED", ignoreCase = true) ->
             "Connection refused on port. Ensure USB / Network Debugging is enabled in TV Developer Options."
         else -> msg.ifBlank { error::class.simpleName ?: "ADB error" }

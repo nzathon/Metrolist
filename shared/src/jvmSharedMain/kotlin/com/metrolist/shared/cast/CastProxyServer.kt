@@ -395,17 +395,11 @@ internal class CastProxyServer(
                 val output = downstreamSink(it)
                 output.write(
                     (
-                        "HTTP/1.1 302 Found
-" +
-                            "Location: $location
-" +
-                            "Cache-Control: no-store
-" +
-                            "Content-Length: 0
-" +
-                            "Connection: close
-
-"
+                        "HTTP/1.1 302 Found\r\n" +
+                            "Location: $location\r\n" +
+                            "Cache-Control: no-store\r\n" +
+                            "Content-Length: 0\r\n" +
+                            "Connection: close\r\n\r\n"
                     ).toByteArray(Charsets.US_ASCII),
                 )
                 output.flush()
