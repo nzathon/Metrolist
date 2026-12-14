@@ -5948,4 +5948,9 @@
     <string name="cast_web_lyrics_copied">Copied</string>
     <string name="cast_web_lyrics_share_link">Share</string>
     <string name="cast_web_lyrics_qr_hint">Scan QR code with another phone on the same Wi-Fi</string>
+    <string name="cast_local_web_player">Web Player (Offline / Browser)</string>
+    <string name="cast_local_web_player_subtitle">Play in TV browser or another device on Wi-Fi without internet</string>
+    <string name="cast_local_web_player_card_title">Open in TV browser (Offline)</string>
+    <string name="cast_local_web_player_card_description">Type this short address in your TV browser or scan the QR code on the same Wi-Fi (works offline without internet)</string>
+    <string name="cast_local_web_player_qr_hint">Scan QR code or open this address in your TV browser</string>
 </resources>

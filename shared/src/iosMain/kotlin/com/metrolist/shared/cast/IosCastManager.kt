@@ -318,6 +318,7 @@ internal class IosCastManager(
                             CastProtocol.FCAST -> FcastSession(scope, device.host, device.port, BuildConfig.APP_VERSION)
                             CastProtocol.GOOGLE_CAST -> GoogleCastSession(scope, device.host, device.port)
                             CastProtocol.DLNA, CastProtocol.SONOS -> IosDlnaSession(scope, requireNotNull(device.endpoint))
+                            CastProtocol.LOCAL_WEB -> error("Local web player is unavailable")
                         }
                 }
                 activeDeviceId = device.id

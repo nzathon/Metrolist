@@ -44,6 +44,7 @@ import com.metrolist.shared.generated.resources.cast_device_description_url
 import com.metrolist.shared.generated.resources.cast_device_description_url_hint
 import com.metrolist.shared.generated.resources.cast_discovery_failed
 import com.metrolist.shared.generated.resources.cast_listen_together_active
+import com.metrolist.shared.generated.resources.cast_local_web_player
 import com.metrolist.shared.generated.resources.cast_no_media
 import com.metrolist.shared.generated.resources.cast_playback_failed
 import com.metrolist.shared.generated.resources.cast_stream_port_unavailable
@@ -183,6 +184,7 @@ internal fun protocolName(protocol: CastProtocol): String =
             CastProtocol.GOOGLE_CAST -> Res.string.google_cast
             CastProtocol.DLNA -> Res.string.dlna
             CastProtocol.SONOS -> Res.string.sonos
+            CastProtocol.LOCAL_WEB -> Res.string.cast_local_web_player
         },
     )
 

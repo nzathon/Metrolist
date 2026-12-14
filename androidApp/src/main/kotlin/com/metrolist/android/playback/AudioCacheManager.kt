@@ -290,6 +290,13 @@ class AudioCacheManager(
     private val cacheGeneration = AtomicLong()
     internal val sabrPlaybackCache = SabrPlaybackCache()
 
+    fun cachedArtworkPath(url: String?): String? =
+        url
+            ?.takeIf(String::isNotBlank)
+            ?.let { downloadedArtwork.file(it) }
+            ?.takeIf { it.isFile && it.length() > 0L }
+            ?.absolutePath
+
     suspend fun isDownloaded(
         songId: String,
         readSpanProbe: Boolean = false,

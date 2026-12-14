@@ -11,6 +11,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Binder
@@ -109,6 +110,7 @@ import com.metrolist.shared.cast.forQueueEntry
 import com.metrolist.shared.cast.isPlayableOn
 import com.metrolist.shared.cast.resolveCastResource
 import com.metrolist.shared.cast.shouldHandleCastPlaybackEnd
+import com.metrolist.shared.cast.systemCastNetworkAddresses
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.deviceconnect.DcPlaybackAction
 import com.metrolist.shared.deviceconnect.DcPlaybackCommand
@@ -1075,15 +1077,32 @@ class MusicService :
         )
     }
 
+    @Suppress("DEPRECATION")
     private fun castNetworkAddresses(): List<InetAddress> {
         val connectivityManager = getSystemService(ConnectivityManager::class.java)
-        val network = connectivityManager.activeNetwork ?: return emptyList()
-        return connectivityManager
-            .getLinkProperties(network)
-            ?.linkAddresses
-            ?.map { it.address }
-            ?.filterNot { it.isAnyLocalAddress || it.isLoopbackAddress || it.isMulticastAddress }
-            .orEmpty()
+        val lanAddresses = mutableListOf<InetAddress>()
+        val activeFallback = mutableListOf<InetAddress>()
+        val activeNetwork = connectivityManager.activeNetwork
+        for (network in connectivityManager.allNetworks) {
+            val caps = connectivityManager.getNetworkCapabilities(network) ?: continue
+            val isLanTransport =
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            val isCellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            val addrs =
+                connectivityManager
+                    .getLinkProperties(network)
+                    ?.linkAddresses
+                    ?.map { it.address }
+                    ?.filterNot { it.isAnyLocalAddress || it.isLoopbackAddress || it.isMulticastAddress }
+                    .orEmpty()
+            if (isLanTransport) {
+                lanAddresses.addAll(addrs)
+            } else if (network == activeNetwork && !isCellular) {
+                activeFallback.addAll(addrs)
+            }
+        }
+        return (lanAddresses + activeFallback + systemCastNetworkAddresses()).distinct()
     }
 
     private fun observeCastState() {
@@ -1256,8 +1275,11 @@ class MusicService :
                 var handedOff = false
                 try {
                     val useWebLyrics =
-                        device.protocol == CastProtocol.GOOGLE_CAST &&
-                            Settings.shared.castGoogleCastMode == GoogleCastMode.WEB_LYRICS
+                        device.protocol == CastProtocol.LOCAL_WEB ||
+                            (
+                                device.protocol == CastProtocol.GOOGLE_CAST &&
+                                    Settings.shared.castGoogleCastMode == GoogleCastMode.WEB_LYRICS
+                            )
                     val allowLyricsVideo = !useWebLyrics && device.id != castVideoRejectedDeviceId
                     val webLyricsHandle = if (useWebLyrics) startWebLyricsResolution(song) else null
                     resource =
@@ -1318,6 +1340,10 @@ class MusicService :
                                             it.entries.getOrNull(it.currentIndex)
                                         },
                                         webLyrics = webLyricsPayload,
+                                        localArtworkPath =
+                                            audioCacheManager.cachedArtworkPath(
+                                                song.thumbnail ?: song.previewThumbnailUrl,
+                                            ),
                                     ),
                                 positionMs = position,
                                 autoplay = playing,
@@ -2733,8 +2759,11 @@ class MusicService :
         if (!isCurrentRequest()) return false
         if (remoteState != null) {
             val useWebLyrics =
-                remoteState.device?.protocol == CastProtocol.GOOGLE_CAST &&
-                    (castManager.isWebLyricsSessionActive || Settings.shared.castGoogleCastMode == GoogleCastMode.WEB_LYRICS)
+                remoteState.device?.protocol == CastProtocol.LOCAL_WEB ||
+                    (
+                        remoteState.device?.protocol == CastProtocol.GOOGLE_CAST &&
+                            (castManager.isWebLyricsSessionActive || Settings.shared.castGoogleCastMode == GoogleCastMode.WEB_LYRICS)
+                    )
             val allowLyricsVideo = !useWebLyrics && remoteState.device?.id != castVideoRejectedDeviceId
             val webLyricsHandle = if (useWebLyrics) startWebLyricsResolution(request.song) else null
             var resource =
@@ -2782,6 +2811,10 @@ class MusicService :
                                             player.duration.value,
                                             player.queueState.value.let { it.entries.getOrNull(it.currentIndex) },
                                             webLyrics = webLyricsPayload,
+                                            localArtworkPath =
+                                                audioCacheManager.cachedArtworkPath(
+                                                    request.song.thumbnail ?: request.song.previewThumbnailUrl,
+                                                ),
                                         ),
                                     positionMs = targetPosition,
                                     autoplay = remoteAutoplay,

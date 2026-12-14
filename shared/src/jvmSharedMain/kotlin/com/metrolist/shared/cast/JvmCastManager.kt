@@ -97,7 +97,7 @@ class JvmCastManager(
         private set
 
     val isWebLyricsSessionActive: Boolean
-        get() = session is GoogleCastWebLyricsSession
+        get() = session is WebLyricsCastSession
 
     fun updateWebLyrics(
         songId: String,
@@ -107,7 +107,7 @@ class JvmCastManager(
         val currentState = _state.value
         if (!currentState.isConnected || currentState.queueEntry?.song?.id != songId) return
         val targetGeneration = mediaGeneration ?: currentState.mediaGeneration
-        (session as? GoogleCastWebLyricsSession)?.updateLyrics(targetGeneration, lyrics)
+        (session as? WebLyricsCastSession)?.updateLyrics(targetGeneration, lyrics)
     }
 
     private val enabledJob =
@@ -126,7 +126,7 @@ class JvmCastManager(
     private val webThemeJob =
         scope.launch {
             snapshotFlow { settings.castWebLyricsTheme }.collect { theme ->
-                (session as? GoogleCastWebLyricsSession)?.setTheme(theme)
+                (session as? WebLyricsCastSession)?.setTheme(theme)
             }
         }
 
@@ -154,7 +154,7 @@ class JvmCastManager(
                     }
                     var dlnaFailureLogged = false
                     while (discovering.get() && settings.castEnabled) {
-                        val result = runCatching { discoverDlna(localAddresses(), generation) }
+                        val result = runCatching { discoverDlna((localAddresses() + systemCastNetworkAddresses()).distinct(), generation) }
                         if (result.isSuccess) {
                             dlnaFailureLogged = false
                         } else {
@@ -245,9 +245,17 @@ class JvmCastManager(
                 try {
                     val (nextProxy, nextSession) =
                         withContext(Dispatchers.IO) {
-                            val receiverAddress = resolveReceiverAddress(device.host)
-                            stage = "select_route"
-                            val localAddress = localAddressFor(receiverAddress)
+                            val localAddress: InetAddress
+                            val receiverAddress: InetAddress
+                            if (device.protocol == CastProtocol.LOCAL_WEB) {
+                                stage = "select_route"
+                                localAddress = localLanAddress()
+                                receiverAddress = localAddress
+                            } else {
+                                receiverAddress = resolveReceiverAddress(device.host)
+                                stage = "select_route"
+                                localAddress = localAddressFor(receiverAddress)
+                            }
                             stage = "start_proxy"
                             val nextProxy =
                                 CastProxyServer(
@@ -258,6 +266,7 @@ class JvmCastManager(
                                     refreshResource = { current ->
                                         runBlocking { refreshCastResource(current, device.protocol, streamResolver()) }
                                     },
+                                    bindWildcard = device.protocol == CastProtocol.LOCAL_WEB,
                                 ).also {
                                     proxy = it
                                     proxyOwnsMedia = true
@@ -281,6 +290,12 @@ class JvmCastManager(
                                             GoogleCastSession(scope, receiverAddress, device.port)
                                         }
                                     CastProtocol.DLNA, CastProtocol.SONOS -> DlnaSession(scope, requireNotNull(device.endpoint))
+                                    CastProtocol.LOCAL_WEB ->
+                                        LocalWebCastSession(
+                                            scope = scope,
+                                            proxy = nextProxy,
+                                            initialTheme = settings.castWebLyricsTheme,
+                                        )
                                 }
                             session = nextSession
                             nextProxy to nextSession
@@ -316,7 +331,7 @@ class JvmCastManager(
                             webLyricsUrl = nextSession.state.value.webLyricsUrl,
                         )
                     observeSessionState(nextSession, device, nextMediaGeneration)
-                    if (autoplay) watchStreamRequest(nextProxy, nextMediaGeneration)
+                    if (autoplay && device.protocol != CastProtocol.LOCAL_WEB) watchStreamRequest(nextProxy, nextMediaGeneration)
                     true
                 } catch (e: CancellationException) {
                     disconnectLocked(stopRemote = false)
@@ -484,7 +499,7 @@ class JvmCastManager(
                                 webLyricsUrl = activeSession.state.value.webLyricsUrl,
                             )
                         observeSessionState(activeSession, device, nextMediaGeneration)
-                        if (autoplay) watchStreamRequest(activeProxy, nextMediaGeneration)
+                        if (autoplay && device.protocol != CastProtocol.LOCAL_WEB) watchStreamRequest(activeProxy, nextMediaGeneration)
                     }
                     true
                 } catch (e: CancellationException) {
@@ -760,6 +775,21 @@ class JvmCastManager(
             .filter { !it.isAnyLocalAddress && !it.isMulticastAddress }
             .minByOrNull { if (it is Inet4Address) 0 else 1 }
             ?: error("Cast receiver address unavailable for host=$host")
+    }
+
+    private fun localLanAddress(): InetAddress {
+        val candidates = (localAddresses() + systemCastNetworkAddresses()).distinct()
+        return candidates
+            .filter { isLocalNetworkAddress(it) && !it.isLoopbackAddress && !it.isAnyLocalAddress }
+            .minByOrNull { address ->
+                when {
+                    address is Inet4Address && address.isSiteLocalAddress -> 0
+                    address is Inet4Address -> 1
+                    address.isSiteLocalAddress -> 2
+                    else -> 3
+                }
+            }
+            ?: throw IllegalStateException("No local Wi-Fi or LAN address available")
     }
 
     private fun localAddressFor(receiverAddress: InetAddress): InetAddress {

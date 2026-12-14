@@ -563,6 +563,35 @@ internal object CastWebLyricsReceiverHtml {
     transform: translate3d(-50%, 0, 0);
   }
 
+  .audio-unlock-prompt {
+    position: fixed;
+    left: 50%;
+    bottom: 28px;
+    transform: translate3d(-50%, 16px, 0);
+    z-index: 35;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 22px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.28);
+    background: rgba(16, 18, 24, 0.92);
+    backdrop-filter: blur(18px);
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.22s ease, transform 0.22s var(--ease);
+  }
+  .audio-unlock-prompt.visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate3d(-50%, 0, 0);
+  }
+
   @media (max-width: 820px) {
     .stage:not(.no-lyrics),
     .stage.theme-full_lyrics,
@@ -647,6 +676,7 @@ internal object CastWebLyricsReceiverHtml {
   </div>
   <div class="scrim"></div>
   <div id="osdToast" class="osd-toast"></div>
+  <button id="audioUnlockPrompt" class="audio-unlock-prompt" type="button">&#9654; Tap or press OK to start audio</button>
   <main id="stage" class="stage theme-split no-lyrics">
     <section class="meta-col">
       <div class="art-wrap">
@@ -714,6 +744,7 @@ internal object CastWebLyricsReceiverHtml {
   var companionBar = document.getElementById("companionBar");
   var themeBtns = companionBar.querySelectorAll(".theme-btn");
   var osdToast = document.getElementById("osdToast");
+  var audioUnlockPrompt = document.getElementById("audioUnlockPrompt");
 
   var VALID_THEMES = { split: true, full_lyrics: true, minimal: true, vinyl: true };
 
@@ -742,6 +773,38 @@ internal object CastWebLyricsReceiverHtml {
     companionEnded: false,
     companionAnchorAt: performance.now()
   };
+
+  function setAudioUnlockVisible(visible) {
+    if (!audioUnlockPrompt || READ_ONLY) return;
+    if (visible) audioUnlockPrompt.classList.add("visible");
+    else audioUnlockPrompt.classList.remove("visible");
+  }
+
+  function tryBrowserAudioPlay() {
+    if (READ_ONLY) return;
+    try {
+      var p = audio.play();
+      if (p && typeof p.then === "function") {
+        p.then(function() {
+          setAudioUnlockVisible(false);
+        }).catch(function(err) {
+          if (err && (err.name === "NotAllowedError" || err.name === "AbortError") && state.desiredPlaying && audio.paused) {
+            setAudioUnlockVisible(true);
+          }
+        });
+      } else {
+        setAudioUnlockVisible(false);
+      }
+    } catch (e) {}
+  }
+
+  if (audioUnlockPrompt && !READ_ONLY) {
+    audioUnlockPrompt.addEventListener("click", function() {
+      state.desiredPlaying = true;
+      tryBrowserAudioPlay();
+      sendReport(true);
+    });
+  }
 
   var osdTimer = null;
   function showOsd(label) {
@@ -949,7 +1012,7 @@ internal object CastWebLyricsReceiverHtml {
         audio.src = data.audioUrl;
         audio.load();
         if (state.desiredPlaying) {
-          audio.play().catch(function() {});
+          tryBrowserAudioPlay();
         }
       }
       sendReport(true);
@@ -990,7 +1053,7 @@ internal object CastWebLyricsReceiverHtml {
     var cmd = data.command;
     if (cmd === "PLAY") {
       state.desiredPlaying = true;
-      audio.play().catch(function() {});
+      tryBrowserAudioPlay();
     } else if (cmd === "PAUSE") {
       state.desiredPlaying = false;
       audio.pause();
@@ -1011,7 +1074,7 @@ internal object CastWebLyricsReceiverHtml {
     if (osdLabel) showOsd(osdLabel);
     if (action === "PLAY") {
       state.desiredPlaying = true;
-      audio.play().catch(function() {});
+      tryBrowserAudioPlay();
       sendReport(true);
     } else if (action === "PAUSE") {
       state.desiredPlaying = false;
@@ -1020,7 +1083,7 @@ internal object CastWebLyricsReceiverHtml {
     } else if (action === "TOGGLE_PLAY_PAUSE") {
       if (audio.paused) {
         state.desiredPlaying = true;
-        audio.play().catch(function() {});
+        tryBrowserAudioPlay();
         showOsd("Playing");
       } else {
         state.desiredPlaying = false;
@@ -1117,7 +1180,7 @@ internal object CastWebLyricsReceiverHtml {
         state.pendingSeekSec = null;
       }
       if (state.desiredPlaying && audio.paused) {
-        audio.play().catch(function() {});
+        tryBrowserAudioPlay();
       }
       sendReport(true);
     });
@@ -1125,7 +1188,7 @@ internal object CastWebLyricsReceiverHtml {
     audio.addEventListener("canplay", function() {
       state.audioRetries = 0;
       if (state.desiredPlaying && audio.paused && !audio.ended) {
-        audio.play().catch(function() {});
+        tryBrowserAudioPlay();
       }
       sendReport(true);
     });
@@ -1147,7 +1210,7 @@ internal object CastWebLyricsReceiverHtml {
           state.pendingSeekSec = resumeSec > 0.4 ? resumeSec : null;
           audio.load();
           if (state.desiredPlaying) {
-            audio.play().catch(function() {});
+            tryBrowserAudioPlay();
           }
         }, retryDelay);
         return;
@@ -1157,6 +1220,7 @@ internal object CastWebLyricsReceiverHtml {
 
     ["play", "pause", "playing", "waiting", "seeking", "seeked", "ended"].forEach(function(evt) {
       audio.addEventListener(evt, function() {
+        if (evt === "play" || evt === "playing") setAudioUnlockVisible(false);
         sendReport(true);
       });
     });
@@ -1373,7 +1437,7 @@ internal object CastWebLyricsReceiverHtml {
   }
   requestAnimationFrame(tick);
 
-  if (!READ_ONLY) {
+  if (!READ_ONLY && /CrKey|Chromecast/i.test(navigator.userAgent || "")) {
     try {
       var s = document.createElement("script");
       s.async = true;

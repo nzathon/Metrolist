@@ -49,7 +49,7 @@ internal class GoogleCastWebLyricsSession(
     private val proxy: CastProxyServer,
     private val appId: String = DEFAULT_DASHCAST_APP_ID,
     initialTheme: CastWebLyricsTheme = CastWebLyricsTheme.SPLIT,
-) : CastSession {
+) : WebLyricsCastSession {
     private val json = Json { ignoreUnknownKeys = true }
     private val sourceId = "sender-${Random.nextInt().toUInt()}"
     private val requestIds = AtomicInteger(0)
@@ -139,14 +139,14 @@ internal class GoogleCastWebLyricsSession(
         }
     }
 
-    fun setTheme(theme: CastWebLyricsTheme) {
+    override fun setTheme(theme: CastWebLyricsTheme) {
         currentTheme = theme
         if (!closed) {
             proxy.updateWebReceiverTheme(theme)
         }
     }
 
-    fun updateLyrics(
+    override fun updateLyrics(
         expectedMediaGeneration: Long,
         lyrics: CastWebLyricsPayload,
     ) {

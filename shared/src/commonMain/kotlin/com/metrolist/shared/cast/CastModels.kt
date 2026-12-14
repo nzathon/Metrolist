@@ -3,11 +3,14 @@ package com.metrolist.shared.cast
 import com.metrolist.shared.playback.MusicQueueEntry
 import com.metrolist.shared.playback.MusicQueueState
 
+const val LOCAL_WEB_CAST_DEVICE_ID = "local-web-player"
+
 enum class CastProtocol {
     FCAST,
     GOOGLE_CAST,
     DLNA,
     SONOS,
+    LOCAL_WEB,
 }
 
 enum class GoogleCastMode(

@@ -101,6 +101,7 @@ internal class CastProxyServer(
     /** Returns a fresh resource for the same media after googlevideo rejects an expired or edge-bound URL. */
     private val refreshResource: (CastMedia) -> PlaybackResource? = { null },
     private val retryDelayMillis: Long = 500L,
+    bindWildcard: Boolean = false,
 ) : Closeable {
     private data class UpstreamEndpoint(
         val url: String,
@@ -161,6 +162,7 @@ internal class CastProxyServer(
         val artist: String? = null,
         val album: String? = null,
         val artworkUrl: String? = null,
+        val localArtworkFile: File? = null,
         val durationMs: Long = 0L,
         val lyrics: CastWebLyricsPayload = CastWebLyricsPayload(),
     )
@@ -183,7 +185,8 @@ internal class CastProxyServer(
         ServerSocket().apply {
             try {
                 reuseAddress = true
-                bind(InetSocketAddress(localAddress, streamPort), PROXY_BACKLOG)
+                val bindAddress = if (bindWildcard) InetAddress.getByAddress(byteArrayOf(0, 0, 0, 0)) else localAddress
+                bind(InetSocketAddress(bindAddress, streamPort), PROXY_BACKLOG)
             } catch (error: Exception) {
                 close()
                 throw error
@@ -245,6 +248,12 @@ internal class CastProxyServer(
         return "http://$host:$port/receiver/$webReceiverToken/index.html"
     }
 
+    fun shortWebPlayerUrl(): String {
+        val rawHost = requireNotNull(localAddress.hostAddress).substringBefore('%')
+        val host = if (rawHost.contains(':')) "[$rawHost]" else rawHost
+        return "http://$host:$port"
+    }
+
     fun companionLyricsUrl(): String = "${webReceiverUrl()}?readonly=1"
 
     fun updateWebReceiverMedia(
@@ -273,6 +282,7 @@ internal class CastProxyServer(
                     artist = media.artist,
                     album = media.album,
                     artworkUrl = media.artworkUrl,
+                    localArtworkFile = media.localArtworkPath?.let(::File)?.takeIf { it.isFile && it.canRead() },
                     durationMs = media.durationMs.coerceAtLeast(0L),
                     lyrics = media.webLyrics ?: CastWebLyricsPayload(),
                 )
@@ -378,6 +388,29 @@ internal class CastProxyServer(
             val rawTarget = parts.getOrNull(1)
             val path = rawTarget?.substringBefore('?')
             val query = rawTarget?.substringAfter('?', missingDelimiterValue = "")
+            if ((method == "GET" || method == "HEAD") && (path == "/" || path == "/tv")) {
+                val params = parseQueryParams(query.orEmpty())
+                val suffix = if (params["readonly"] == "1" || params["mode"] == "view") "?readonly=1" else ""
+                val location = "/receiver/$webReceiverToken/index.html$suffix"
+                val output = downstreamSink(it)
+                output.write(
+                    (
+                        "HTTP/1.1 302 Found
+" +
+                            "Location: $location
+" +
+                            "Cache-Control: no-store
+" +
+                            "Content-Length: 0
+" +
+                            "Connection: close
+
+"
+                    ).toByteArray(Charsets.US_ASCII),
+                )
+                output.flush()
+                return
+            }
             val receiverPrefix = "/receiver/$webReceiverToken/"
             if (path != null && path.startsWith(receiverPrefix)) {
                 val subPath = path.removePrefix(receiverPrefix)
@@ -727,6 +760,24 @@ internal class CastProxyServer(
                 val body = CastWebLyricsReceiverHtml.render(webReceiverToken).toByteArray(Charsets.UTF_8)
                 writeBytesResponse(socket, "text/html; charset=utf-8", body, sendBody = method == "GET")
             }
+            (method == "GET" || method == "HEAD") && subPath == "artwork" -> {
+                val file = synchronized(webStateLock) { webSnapshot.localArtworkFile }
+                val bytes =
+                    file
+                        ?.takeIf { it.isFile && it.canRead() && it.length() in 1L..8_388_608L }
+                        ?.let { runCatching { it.readBytes() }.getOrNull() }
+                if (bytes == null) {
+                    writeError(socket, 404, "Not Found")
+                    return
+                }
+                val mime =
+                    when {
+                        bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "image/jpeg"
+                        bytes.size >= 4 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() -> "image/webp"
+                        else -> "image/png"
+                    }
+                writeBytesResponse(socket, mime, bytes, sendBody = method == "GET")
+            }
             (method == "GET" || method == "HEAD") && subPath == "state" -> {
                 val params = parseQueryParams(query)
                 val isReadOnly = params["readonly"] == "1" || params["mode"] == "view"
@@ -905,7 +956,13 @@ internal class CastProxyServer(
             put("title", snapshot.title)
             snapshot.artist?.let { put("artist", it) }
             snapshot.album?.let { put("album", it) }
-            snapshot.artworkUrl?.let { put("artworkUrl", it) }
+            val resolvedArtworkUrl =
+                if (snapshot.localArtworkFile != null) {
+                    "/receiver/$webReceiverToken/artwork?gen=${snapshot.gen}"
+                } else {
+                    snapshot.artworkUrl
+                }
+            resolvedArtworkUrl?.let { put("artworkUrl", it) }
             put("durationMs", snapshot.durationMs)
             put(
                 "lyrics",

@@ -57,12 +57,18 @@ import com.metrolist.shared.cast.CastProtocol
 import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.cast.CastWebLyricsTheme
 import com.metrolist.shared.cast.GoogleCastMode
+import com.metrolist.shared.cast.LOCAL_WEB_CAST_DEVICE_ID
 import com.metrolist.shared.deviceconnect.DcSyncState
 import com.metrolist.shared.deviceconnect.DeviceConnectManager
 import com.metrolist.shared.deviceconnect.DeviceConnectPlaybackStatus
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.app_name
 import com.metrolist.shared.generated.resources.available_devices
+import com.metrolist.shared.generated.resources.cast_local_web_player
+import com.metrolist.shared.generated.resources.cast_local_web_player_card_description
+import com.metrolist.shared.generated.resources.cast_local_web_player_card_title
+import com.metrolist.shared.generated.resources.cast_local_web_player_qr_hint
+import com.metrolist.shared.generated.resources.cast_local_web_player_subtitle
 import com.metrolist.shared.generated.resources.cast_mode_audio_only
 import com.metrolist.shared.generated.resources.cast_mode_lyrics_video
 import com.metrolist.shared.generated.resources.cast_mode_web_lyrics
@@ -122,8 +128,23 @@ fun ConnectedDevicesContent(
     showCastLyricsOption: Boolean = false,
     onShareWebLyricsUrl: ((String) -> Unit)? = null,
 ) {
+    val localWebPlayerLabel = stringResource(Res.string.cast_local_web_player)
+    val localWebPlayerSubtitle = stringResource(Res.string.cast_local_web_player_subtitle)
     val activeCast = castState.device.takeIf { Settings.shared.castEnabled && castState.status != CastConnectionStatus.DISCONNECTED }
-    val availableCast = devices.filter { Settings.shared.castEnabled && it.id != activeCast?.id }
+    val discoveredCast = devices.filter { Settings.shared.castEnabled && it.id != activeCast?.id }
+    val availableCast =
+        if (Settings.shared.castEnabled && showCastLyricsOption && activeCast?.protocol != CastProtocol.LOCAL_WEB) {
+            discoveredCast +
+                CastDevice(
+                    id = LOCAL_WEB_CAST_DEVICE_ID,
+                    name = localWebPlayerLabel,
+                    protocol = CastProtocol.LOCAL_WEB,
+                    host = "0.0.0.0",
+                    port = 57643,
+                )
+        } else {
+            discoveredCast
+        }
     val peers = deviceState?.peers.orEmpty().filter { it.state == DeviceConnectManager.PeerState.CONNECTED }
     val activePeer = peers.firstOrNull { it.id == syncState.targetId && it.id != deviceState?.localDeviceId }
     val availablePeers = peers.filterNot { it.id == activePeer?.id }
@@ -241,6 +262,7 @@ fun ConnectedDevicesContent(
                 if (companionUrl != null) {
                     WebLyricsCastControlsCard(
                         companionUrl = companionUrl,
+                        isLocalWebPlayer = activeCast?.protocol == CastProtocol.LOCAL_WEB,
                         onShareUrl = onShareWebLyricsUrl,
                     )
                 }
@@ -282,6 +304,8 @@ fun ConnectedDevicesContent(
                                 mode = GoogleCastMode.WEB_LYRICS,
                             ),
                         )
+                    } else if (device.protocol == CastProtocol.LOCAL_WEB) {
+                        castRows.add(CastOptionRow(localWebPlayerLabel, localWebPlayerSubtitle, device, mode = null))
                     } else {
                         castRows.add(CastOptionRow(device.name, protocolLabel, device, mode = null))
                     }
@@ -480,6 +504,7 @@ private data class CastOptionRow(
 @Composable
 private fun WebLyricsCastControlsCard(
     companionUrl: String,
+    isLocalWebPlayer: Boolean,
     onShareUrl: ((String) -> Unit)?,
 ) {
     val clipboard = LocalClipboard.current
@@ -542,12 +567,22 @@ private fun WebLyricsCastControlsCard(
             }
             Spacer(Modifier.height(2.dp))
             Text(
-                text = stringResource(Res.string.cast_web_lyrics_companion_title),
+                text =
+                    stringResource(
+                        if (isLocalWebPlayer) Res.string.cast_local_web_player_card_title else Res.string.cast_web_lyrics_companion_title,
+                    ),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = stringResource(Res.string.cast_web_lyrics_companion_description),
+                text =
+                    stringResource(
+                        if (isLocalWebPlayer) {
+                            Res.string.cast_local_web_player_card_description
+                        } else {
+                            Res.string.cast_web_lyrics_companion_description
+                        },
+                    ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -561,7 +596,10 @@ private fun WebLyricsCastControlsCard(
                     qrSize = 156.dp,
                 )
                 Text(
-                    text = stringResource(Res.string.cast_web_lyrics_qr_hint),
+                    text =
+                        stringResource(
+                            if (isLocalWebPlayer) Res.string.cast_local_web_player_qr_hint else Res.string.cast_web_lyrics_qr_hint,
+                        ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
