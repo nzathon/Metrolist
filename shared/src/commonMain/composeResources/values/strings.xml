@@ -5953,4 +5953,8 @@
     <string name="cast_local_web_player_card_title">Open in TV browser (Offline)</string>
     <string name="cast_local_web_player_card_description">Type this short address in your TV browser or scan the QR code on the same Wi-Fi (works offline without internet)</string>
     <string name="cast_local_web_player_qr_hint">Scan QR code or open this address in your TV browser</string>
+    <string name="cast_tv_receiver_subtitle">TV Receiver · %1$s</string>
+    <string name="cast_tv_receiver_installer_title">Install TV Receiver (ADB)</string>
+    <string name="cast_tv_receiver_installer_description">Install the companion WebView receiver on Android TV over Wi-Fi ADB with no launcher icon</string>
+    <string name="cast_tv_receiver_configured">Configured on %1$s (%2$s)</string>
 </resources>

@@ -58,6 +58,7 @@ import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.cast.CastWebLyricsTheme
 import com.metrolist.shared.cast.GoogleCastMode
 import com.metrolist.shared.cast.LOCAL_WEB_CAST_DEVICE_ID
+import com.metrolist.shared.cast.isTvReceiver
 import com.metrolist.shared.deviceconnect.DcSyncState
 import com.metrolist.shared.deviceconnect.DeviceConnectManager
 import com.metrolist.shared.deviceconnect.DeviceConnectPlaybackStatus
@@ -69,6 +70,8 @@ import com.metrolist.shared.generated.resources.cast_local_web_player_card_descr
 import com.metrolist.shared.generated.resources.cast_local_web_player_card_title
 import com.metrolist.shared.generated.resources.cast_local_web_player_qr_hint
 import com.metrolist.shared.generated.resources.cast_local_web_player_subtitle
+import com.metrolist.shared.generated.resources.cast_tv_receiver_installer_title
+import com.metrolist.shared.generated.resources.cast_tv_receiver_subtitle
 import com.metrolist.shared.generated.resources.cast_mode_audio_only
 import com.metrolist.shared.generated.resources.cast_mode_lyrics_video
 import com.metrolist.shared.generated.resources.cast_mode_web_lyrics
@@ -127,13 +130,14 @@ fun ConnectedDevicesContent(
     closeButtonModifier: Modifier = Modifier,
     showCastLyricsOption: Boolean = false,
     onShareWebLyricsUrl: ((String) -> Unit)? = null,
+    onInstallTvReceiver: (() -> Unit)? = null,
 ) {
     val localWebPlayerLabel = stringResource(Res.string.cast_local_web_player)
     val localWebPlayerSubtitle = stringResource(Res.string.cast_local_web_player_subtitle)
     val activeCast = castState.device.takeIf { Settings.shared.castEnabled && castState.status != CastConnectionStatus.DISCONNECTED }
     val discoveredCast = devices.filter { Settings.shared.castEnabled && it.id != activeCast?.id }
     val availableCast =
-        if (Settings.shared.castEnabled && showCastLyricsOption && activeCast?.protocol != CastProtocol.LOCAL_WEB) {
+        if (Settings.shared.castEnabled && showCastLyricsOption && activeCast?.id != LOCAL_WEB_CAST_DEVICE_ID) {
             discoveredCast +
                 CastDevice(
                     id = LOCAL_WEB_CAST_DEVICE_ID,
@@ -219,6 +223,7 @@ fun ConnectedDevicesContent(
                         val connectedSubtitle =
                             when {
                                 castState.status == CastConnectionStatus.CONNECTING -> connectingLabel
+                                device.isTvReceiver -> stringResource(Res.string.cast_tv_receiver_subtitle, device.host)
                                 showCastLyricsOption && device.protocol == CastProtocol.GOOGLE_CAST -> {
                                     val modeLabel =
                                         when (Settings.shared.castGoogleCastMode) {
@@ -304,6 +309,15 @@ fun ConnectedDevicesContent(
                                 mode = GoogleCastMode.WEB_LYRICS,
                             ),
                         )
+                    } else if (device.protocol == CastProtocol.LOCAL_WEB && device.isTvReceiver) {
+                        castRows.add(
+                            CastOptionRow(
+                                device.name,
+                                stringResource(Res.string.cast_tv_receiver_subtitle, device.host),
+                                device,
+                                mode = null,
+                            ),
+                        )
                     } else if (device.protocol == CastProtocol.LOCAL_WEB) {
                         castRows.add(CastOptionRow(localWebPlayerLabel, localWebPlayerSubtitle, device, mode = null))
                     } else {
@@ -338,6 +352,15 @@ fun ConnectedDevicesContent(
                         )
                     }
                 }
+            }
+        }
+        if (Settings.shared.castEnabled && onInstallTvReceiver != null) {
+            FilledTonalButton(
+                onClick = onInstallTvReceiver,
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) {
+                Text(stringResource(Res.string.cast_tv_receiver_installer_title))
             }
         }
         if (syncState.error != null || syncState.controllerIds.isNotEmpty()) DeviceConnectPlaybackStatus(syncState)

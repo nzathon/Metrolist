@@ -65,6 +65,7 @@ import com.metrolist.android.MainActivity
 import com.metrolist.android.R
 import com.metrolist.android.cast.AndroidMdnsCastDiscovery
 import com.metrolist.android.cast.CastLyricsVideoGenerator
+import com.metrolist.android.cast.TvReceiverAdbInstaller
 import com.metrolist.android.constants.MediaSessionConstants
 import com.metrolist.android.data.PlayHistoryRepository
 import com.metrolist.android.deviceconnect.AndroidDeviceConnect
@@ -703,6 +704,36 @@ class MusicService :
                 discoveryFactory = { AndroidMdnsCastDiscovery(this) },
                 localAddresses = ::castNetworkAddresses,
                 appVersion = BuildConfig.APP_VERSION,
+                fallbackTvReceiverDevices = { TvReceiverAdbInstaller.savedTvReceiverDevice(this) },
+                onOpenTvReceiverUrl = { device, url ->
+                    val opened =
+                        TvReceiverAdbInstaller.openUrl(
+                            context = this,
+                            host = device.host,
+                            controlPort = device.port.takeIf { it > 0 } ?: TvReceiverAdbInstaller.RECEIVER_CONTROL_PORT,
+                            adbPort = Settings.shared.castTvReceiverPort,
+                            url = url,
+                        )
+                    if (!opened) {
+                        mainHandler.post {
+                            Toast
+                                .makeText(
+                                    this,
+                                    "Could not launch TV Receiver automatically. Open $url on TV.",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                        }
+                    }
+                    opened
+                },
+                onCloseTvReceiver = { device ->
+                    TvReceiverAdbInstaller.closeReceiver(
+                        context = this,
+                        host = device.host,
+                        controlPort = device.port.takeIf { it > 0 } ?: TvReceiverAdbInstaller.RECEIVER_CONTROL_PORT,
+                        adbPort = Settings.shared.castTvReceiverPort,
+                    )
+                },
             )
         player =
             ExoPlaybackPlayer(

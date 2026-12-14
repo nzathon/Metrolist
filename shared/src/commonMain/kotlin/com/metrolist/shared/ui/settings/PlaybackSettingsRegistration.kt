@@ -128,6 +128,15 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                     steps = 8,
                     enabled = settings.castEnabled,
                 ) { settings.castVolumeStep = it.roundToInt() }
+                host.onOpenTvReceiverInstaller?.let { openInstaller ->
+                    action(
+                        id = "castTvReceiverInstaller",
+                        title = stringResource(Res.string.cast_tv_receiver_installer_title),
+                        description = host.tvReceiverSummary ?: stringResource(Res.string.cast_tv_receiver_installer_description),
+                        enabled = settings.castEnabled,
+                        onClick = openInstaller,
+                    )
+                }
             }
         }
 

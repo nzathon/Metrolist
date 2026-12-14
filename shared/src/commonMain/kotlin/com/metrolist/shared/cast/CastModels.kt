@@ -4,6 +4,8 @@ import com.metrolist.shared.playback.MusicQueueEntry
 import com.metrolist.shared.playback.MusicQueueState
 
 const val LOCAL_WEB_CAST_DEVICE_ID = "local-web-player"
+const val TV_RECEIVER_DEVICE_ID_PREFIX = "tv-receiver:"
+const val TV_RECEIVER_ENDPOINT_PREFIX = "tv-receiver://"
 
 enum class CastProtocol {
     FCAST,
@@ -63,6 +65,9 @@ data class CastDevice(
     val port: Int,
     val endpoint: String? = null,
 )
+
+val CastDevice.isTvReceiver: Boolean
+    get() = id.startsWith(TV_RECEIVER_DEVICE_ID_PREFIX) || endpoint?.startsWith(TV_RECEIVER_ENDPOINT_PREFIX) == true
 
 enum class CastConnectionStatus {
     DISCONNECTED,

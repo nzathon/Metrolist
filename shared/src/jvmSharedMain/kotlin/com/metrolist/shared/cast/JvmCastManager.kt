@@ -29,6 +29,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.net.BindException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -72,6 +77,9 @@ class JvmCastManager(
     private val streamPort: Int = 57643,
     private val streamRequestTimeoutMs: Long = 15_000L,
     private val streamResolver: () -> StreamResolver? = { GlobalYouTubeRepository.streamResolver },
+    private val onOpenTvReceiverUrl: (suspend (device: CastDevice, url: String) -> Boolean)? = null,
+    private val onCloseTvReceiver: (suspend (device: CastDevice) -> Unit)? = null,
+    private val fallbackTvReceiverDevices: (() -> List<CastDevice>)? = null,
 ) {
     private var mdnsDiscovery: MdnsCastDiscovery? = null
     private val devicesById = linkedMapOf<String, CastDevice>()
@@ -154,7 +162,9 @@ class JvmCastManager(
                     }
                     var dlnaFailureLogged = false
                     while (discovering.get() && settings.castEnabled) {
-                        val result = runCatching { discoverDlna((localAddresses() + systemCastNetworkAddresses()).distinct(), generation) }
+                        val discoveryAddresses = (localAddresses() + systemCastNetworkAddresses()).distinct()
+                        runCatching { discoverTvReceivers(discoveryAddresses, generation) }
+                        val result = runCatching { discoverDlna(discoveryAddresses, generation) }
                         if (result.isSuccess) {
                             dlnaFailureLogged = false
                         } else {
@@ -247,7 +257,7 @@ class JvmCastManager(
                         withContext(Dispatchers.IO) {
                             val localAddress: InetAddress
                             val receiverAddress: InetAddress
-                            if (device.protocol == CastProtocol.LOCAL_WEB) {
+                            if (device.protocol == CastProtocol.LOCAL_WEB && !device.isTvReceiver) {
                                 stage = "select_route"
                                 localAddress = localLanAddress()
                                 receiverAddress = localAddress
@@ -332,6 +342,12 @@ class JvmCastManager(
                         )
                     observeSessionState(nextSession, device, nextMediaGeneration)
                     if (autoplay && device.protocol != CastProtocol.LOCAL_WEB) watchStreamRequest(nextProxy, nextMediaGeneration)
+                    if (device.isTvReceiver) {
+                        val openUrl = nextProxy.shortWebPlayerUrl()
+                        scope.launch(Dispatchers.IO) {
+                            runCatching { onOpenTvReceiverUrl?.invoke(device, openUrl) }
+                        }
+                    }
                     true
                 } catch (e: CancellationException) {
                     disconnectLocked(stopRemote = false)
@@ -739,6 +755,7 @@ class JvmCastManager(
     ) {
         withContext(NonCancellable) {
             operationLock.markMediaActive()
+            val oldDevice = _state.value.device
             val oldSession = session
             val oldProxy = proxy
             session = null
@@ -758,6 +775,9 @@ class JvmCastManager(
                         }
                         val _ = runCatching { oldSession?.close() }
                         val _ = runCatching { oldProxy?.close() }
+                        if (stopRemote && oldDevice?.isTvReceiver == true) {
+                            val _ = runCatching { onCloseTvReceiver?.invoke(oldDevice) }
+                        }
                     }
                 },
                 publish = { _state.value = it },
@@ -943,6 +963,86 @@ class JvmCastManager(
         }
     }
 
+    private suspend fun discoverTvReceivers(
+        addresses: List<InetAddress>,
+        generation: Long,
+    ) {
+        val discovered =
+            withContext(Dispatchers.IO) {
+                val found = linkedMapOf<String, CastDevice>()
+                val query = "METROLIST_TV_DISCOVER".toByteArray(Charsets.UTF_8)
+                val localIpv4 = addresses.filterIsInstance<Inet4Address>().distinct()
+                localIpv4.forEach { localAddress ->
+                    runCatching {
+                        DatagramSocket(null).use { socket ->
+                            socket.reuseAddress = true
+                            socket.broadcast = true
+                            socket.bind(InetSocketAddress(localAddress, 0))
+                            socket.soTimeout = TV_RECEIVER_DISCOVERY_TIMEOUT_MS
+                            val targets =
+                                buildList {
+                                    add(InetAddress.getByName("255.255.255.255"))
+                                    val bytes = localAddress.address
+                                    if (bytes.size == 4) {
+                                        add(
+                                            InetAddress.getByAddress(
+                                                byteArrayOf(bytes[0], bytes[1], bytes[2], 255.toByte()),
+                                            ),
+                                        )
+                                    }
+                                }.distinct()
+                            targets.forEach { targetHost ->
+                                runCatching {
+                                    socket.send(
+                                        DatagramPacket(
+                                            query,
+                                            query.size,
+                                            InetSocketAddress(targetHost, TV_RECEIVER_CONTROL_PORT),
+                                        ),
+                                    )
+                                }
+                            }
+                            while (true) {
+                                val buffer = ByteArray(1024)
+                                val packet = DatagramPacket(buffer, buffer.size)
+                                try {
+                                    socket.receive(packet)
+                                } catch (_: java.net.SocketTimeoutException) {
+                                    break
+                                }
+                                val host = packet.address?.hostAddress ?: continue
+                                val payload = packet.data.copyOf(packet.length).toString(Charsets.UTF_8).trim()
+                                val json = runCatching { Json.parseToJsonElement(payload).jsonObject }.getOrNull()
+                                val name = json?.get("name")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "Android TV"
+                                val port = json?.get("port")?.jsonPrimitive?.intOrNull ?: TV_RECEIVER_CONTROL_PORT
+                                val deviceId = "$TV_RECEIVER_DEVICE_ID_PREFIX$host"
+                                found[deviceId] =
+                                    CastDevice(
+                                        id = deviceId,
+                                        name = name,
+                                        protocol = CastProtocol.LOCAL_WEB,
+                                        host = host,
+                                        port = port,
+                                        endpoint = "$TV_RECEIVER_ENDPOINT_PREFIX$host:$port",
+                                    )
+                            }
+                        }
+                    }
+                }
+                fallbackTvReceiverDevices?.invoke().orEmpty().forEach { fallback ->
+                    if (fallback.id !in found) {
+                        found[fallback.id] = fallback
+                    }
+                }
+                found.values.toList()
+            }
+        synchronized(devicesLock) {
+            if (!settings.castEnabled || !discovering.get() || generation != discoveryGeneration.get()) return
+            devicesById.replaceTvReceiverDevices(discovered)
+            publishDevices()
+        }
+    }
+
     private fun searchSsdp(localAddress: Inet4Address): List<String> {
         val requests =
             SSDP_SEARCH_TARGETS.map { searchTarget ->
@@ -982,6 +1082,8 @@ class JvmCastManager(
         const val SSDP_TIMEOUT_MS = 3_000
         const val MAX_DLNA_DEVICES = 32
         const val REPLACE_RETRY_DELAY_MS = 1_000L
+        const val TV_RECEIVER_CONTROL_PORT = 57644
+        const val TV_RECEIVER_DISCOVERY_TIMEOUT_MS = 700
 
         // Sonos players answer ZonePlayer searches reliably; generic renderers answer MediaRenderer.
         val SSDP_SEARCH_TARGETS =
@@ -994,6 +1096,11 @@ class JvmCastManager(
 
 internal fun MutableMap<String, CastDevice>.replaceDlnaDevices(discovered: List<CastDevice>) {
     entries.removeAll { it.value.protocol == CastProtocol.DLNA || it.value.protocol == CastProtocol.SONOS }
+    discovered.forEach { put(it.id, it) }
+}
+
+internal fun MutableMap<String, CastDevice>.replaceTvReceiverDevices(discovered: List<CastDevice>) {
+    entries.removeAll { it.value.isTvReceiver }
     discovered.forEach { put(it.id, it) }
 }
 
@@ -1019,15 +1126,50 @@ internal fun CastState.afterDisconnect(
         webLyricsUrl = null,
     )
 
+private fun castNetworkInterfaceRank(name: String): Int {
+    val lower = name.lowercase()
+    return when {
+        lower.startsWith("wlan") ||
+            lower.startsWith("ap") ||
+            lower.startsWith("swlan") ||
+            lower.startsWith("softap") ||
+            lower.startsWith("eth") ||
+            lower.startsWith("en") ||
+            lower.startsWith("wifi") -> 0
+        lower.startsWith("rmnet") ||
+            lower.startsWith("ccmni") ||
+            lower.startsWith("pdp") ||
+            lower.startsWith("wwan") ||
+            lower.startsWith("tun") ||
+            lower.startsWith("ppp") ||
+            lower.startsWith("clat") ||
+            lower.startsWith("v4-") ||
+            lower.startsWith("dummy") -> 2
+        else -> 1
+    }
+}
+
 fun systemCastNetworkAddresses(): List<InetAddress> =
     runCatching {
-        NetworkInterface
-            .getNetworkInterfaces()
-            ?.toList()
-            .orEmpty()
-            .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
-            .flatMap { it.inetAddresses.toList() }
-            .filter { isLocalNetworkAddress(it) && !it.isLoopbackAddress }
+        val ranked =
+            NetworkInterface
+                .getNetworkInterfaces()
+                ?.toList()
+                .orEmpty()
+                .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
+                .sortedBy { castNetworkInterfaceRank(it.name.orEmpty()) }
+        val nonCellular =
+            ranked
+                .filter { castNetworkInterfaceRank(it.name.orEmpty()) < 2 }
+                .flatMap { it.inetAddresses.toList() }
+                .filter { isLocalNetworkAddress(it) && !it.isLoopbackAddress }
+        if (nonCellular.isNotEmpty()) {
+            nonCellular
+        } else {
+            ranked
+                .flatMap { it.inetAddresses.toList() }
+                .filter { isLocalNetworkAddress(it) && !it.isLoopbackAddress }
+        }
     }.getOrDefault(emptyList())
 
 internal fun parseSsdpLocation(response: String): String? {

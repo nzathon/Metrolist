@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import com.metrolist.android.deviceconnect.AndroidDeviceConnect
 import com.metrolist.android.playback.LocalPlayerConnection
 import com.metrolist.android.ui.component.AdaptiveModalBottomSheet
+import com.metrolist.android.ui.component.TvReceiverAdbDialog
 import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.ConnectedDevicesContent
@@ -60,6 +61,7 @@ fun PlayerDeviceConnectSheet(
     val state by manager.state.collectAsState()
     val playbackState by manager.remote.state.collectAsState()
     val scope = rememberCoroutineScope()
+    var showTvReceiverInstaller by remember { mutableStateOf(false) }
     val requiredPermission = AndroidDeviceConnect.requiredLocalNetworkPermission()
     var permissionGranted by remember { mutableStateOf(AndroidDeviceConnect.canUseLocalNetwork(context)) }
     val launcher =
@@ -103,6 +105,7 @@ fun PlayerDeviceConnectSheet(
             permissionRequired = !permissionGranted && requiredPermission != null,
             onOpenIntegrations = onNavigateToIntegrations,
             showCastLyricsOption = true,
+            onInstallTvReceiver = { showTvReceiverInstaller = true },
             onShareWebLyricsUrl = { url ->
                 val intent =
                     Intent(Intent.ACTION_SEND).apply {
@@ -114,6 +117,16 @@ fun PlayerDeviceConnectSheet(
             },
         )
     }
+    if (showTvReceiverInstaller) {
+        TvReceiverAdbDialog(
+            discoveredDevices = castDevices,
+            onDismiss = { showTvReceiverInstaller = false },
+            onInstalled = {
+                playerConnection?.stopCastDiscovery()
+                playerConnection?.startCastDiscovery()
+            },
+        )
+    }
 }
 
 @Composable
@@ -121,6 +134,7 @@ fun rememberDeviceConnectSettingsHost(): DeviceConnectSettingsHost {
     val context = LocalContext.current
     val manager = AndroidDeviceConnect.manager
     val scope = rememberCoroutineScope()
+    var showTvReceiverInstaller by remember { mutableStateOf(false) }
     val requiredPermission = AndroidDeviceConnect.requiredLocalNetworkPermission()
     var permissionGranted by remember { mutableStateOf(AndroidDeviceConnect.canUseLocalNetwork(context)) }
     val launcher =

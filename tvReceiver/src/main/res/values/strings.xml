@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Metrolist TV Receiver</string>
+    <string name="receiver_notification_channel">TV Receiver Service</string>
+    <string name="receiver_notification_title">Metrolist TV Receiver</string>
+    <string name="receiver_notification_text">Ready to receive audio &amp; lyrics on LAN</string>
+</resources>

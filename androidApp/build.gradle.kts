@@ -112,6 +112,30 @@ abstract class GenerateAndroidStringsTask : DefaultTask() {
     }
 }
 
+@CacheableTask
+abstract class PrepareTvReceiverAssetTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val inputFiles: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun prepare() {
+        val outDir = outputDirectory.get().asFile
+        outDir.deleteRecursively()
+        val destDir = File(outDir, "tv-receiver")
+        destDir.mkdirs()
+        val apk =
+            inputFiles.files
+                .flatMap { file -> if (file.isDirectory) file.listFiles().orEmpty().toList() else listOf(file) }
+                .firstOrNull { it.isFile && it.extension == "apk" }
+                ?: error("TV Receiver APK was not resolved")
+        apk.copyTo(File(destDir, "metrolist-tv-receiver.apk"), overwrite = true)
+    }
+}
+
 abstract class VerifyComposeResourcesTask : DefaultTask() {
     @get:InputDirectory
     abstract val apkDirectory: DirectoryProperty
@@ -267,7 +291,7 @@ android {
         applicationId = "com.metrolist.music"
         minSdk = 24
         targetSdk = 37
-        versionCode = 158
+        versionCode = 159
         versionName = appVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -414,8 +438,24 @@ val generateAndroidStrings =
         outputDirectory.set(layout.buildDirectory.dir("generated/androidStrings/res"))
     }
 
+val tvReceiverApk by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
 androidComponents {
     onVariants { variant ->
+        val prepareTvReceiverAsset =
+            tasks.register<PrepareTvReceiverAssetTask>(
+                "prepare${variant.name.replaceFirstChar(Char::uppercaseChar)}TvReceiverAsset",
+            ) {
+                inputFiles.from(tvReceiverApk)
+                outputDirectory.set(layout.buildDirectory.dir("generated/tvReceiverAssets/${variant.name}"))
+            }
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            prepareTvReceiverAsset,
+            PrepareTvReceiverAssetTask::outputDirectory,
+        )
         variant.sources.res?.addGeneratedSourceDirectory(generateAndroidStrings, GenerateAndroidStringsTask::outputDirectory)
         variant.instrumentation.transformClassesWith(NavDisplayZIndexFallback::class.java, InstrumentationScope.ALL) {}
         variant.instrumentation.setAsmFramesComputationMode(FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS)
@@ -492,6 +532,8 @@ dependencies {
     implementation(libs.ktor.client.cio)
     implementation(libs.ktor.client.websockets)
     implementation(libs.okhttp)
+    implementation(libs.dadb)
+    tvReceiverApk(project(path = ":tvReceiver", configuration = "tvReceiverApkElements"))
     implementation(libs.splashscreen)
 
     if (includeCrashReporting) releaseImplementation(libs.sentry.android.ndk)

@@ -136,6 +136,8 @@ data class SharedSettingsHost(
     // Pages that support a pull-to-refresh gesture; the callback runs that page's refresh action.
     val refreshablePages: Set<SettingsPageId> = emptySet(),
     val onPageRefresh: (SettingsPageId) -> Unit = {},
+    val onOpenTvReceiverInstaller: (() -> Unit)? = null,
+    val tvReceiverSummary: String? = null,
     val rememberMetroEqProfilePicker: (@Composable (onPicked: (fileName: String, content: String) -> Unit) -> () -> Unit)? = null,
 )
 

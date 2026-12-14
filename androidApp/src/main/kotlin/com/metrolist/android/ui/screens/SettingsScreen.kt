@@ -48,6 +48,7 @@ import com.metrolist.android.playback.LocalPlayerConnection
 import com.metrolist.android.playback.PlayerConnection
 import com.metrolist.android.spotifyimport.SpotifyLoginScreen
 import com.metrolist.android.spotifyimport.androidSpotifyImportManager
+import com.metrolist.android.ui.component.TvReceiverAdbDialog
 import com.metrolist.android.ui.component.rememberMetroEqProfilePicker
 import com.metrolist.android.ui.components.AppIconSelectorDialog
 import com.metrolist.android.ui.download.rememberDownloadPermissionGate
@@ -87,6 +88,7 @@ import com.metrolist.shared.generated.resources.app_font_reset_confirm
 import com.metrolist.shared.generated.resources.app_font_reset_description
 import com.metrolist.shared.generated.resources.app_language_system
 import com.metrolist.shared.generated.resources.calculating
+import com.metrolist.shared.generated.resources.cast_tv_receiver_configured
 import com.metrolist.shared.generated.resources.device_language
 import com.metrolist.shared.generated.resources.search_history_removal_failed
 import com.metrolist.shared.generated.resources.settings_storage_summary
@@ -182,6 +184,7 @@ fun SettingsScreen(
         IconUtils.setIcon(context, icon)
     }
     var showAppIconDialog by remember { mutableStateOf(false) }
+    var showTvReceiverInstallerDialog by remember { mutableStateOf(false) }
     if (showAppIconDialog) {
         AppIconSelectorDialog(
             currentIcon = AppIcon.fromPreference(SharedPreferences.shared.appIcon),
@@ -457,6 +460,12 @@ fun SettingsScreen(
                             SettingsHostChoice.APP_ICON to appIconChoices,
                         ),
                     onAppIconClick = { showAppIconDialog = true },
+                    onOpenTvReceiverInstaller = { showTvReceiverInstallerDialog = true },
+                    tvReceiverSummary =
+                        SharedPreferences.shared.castTvReceiverHost.trim().takeIf { it.isNotEmpty() }?.let { host ->
+                            val name = SharedPreferences.shared.castTvReceiverName.trim().ifBlank { "Android TV" }
+                            stringResource(Res.string.cast_tv_receiver_configured, name, host)
+                        },
                     onHostChoiceSelected = { choice, selected ->
                         when (choice) {
                             SettingsHostChoice.CONTENT_LANGUAGE -> {

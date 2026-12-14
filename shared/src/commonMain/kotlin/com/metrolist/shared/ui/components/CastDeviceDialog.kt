@@ -77,6 +77,7 @@ fun CastDeviceDialog(
     onOpenIntegrations: (() -> Unit)? = null,
     onAddManualDevice: ((String) -> Unit)? = null,
     castNotice: String? = null,
+    onInstallTvReceiver: (() -> Unit)? = null,
 ) {
     if (!Settings.shared.castEnabled && deviceState == null) return
     var showManualEntry by remember { mutableStateOf(false) }
@@ -114,6 +115,7 @@ fun CastDeviceDialog(
                     onEnableDeviceConnect = onEnableDeviceConnect,
                     onTransferTo = onTransferTo,
                     onOpenIntegrations = onOpenIntegrations,
+                    onInstallTvReceiver = onInstallTvReceiver,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (Settings.shared.castEnabled && onAddManualDevice != null) {

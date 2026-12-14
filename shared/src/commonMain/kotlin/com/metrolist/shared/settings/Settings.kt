@@ -69,6 +69,9 @@ import com.metrolist.shared.constants.CarLightsEnabledKey
 import com.metrolist.shared.constants.CarLightsRearRoleKey
 import com.metrolist.shared.constants.CarLightsVividKey
 import com.metrolist.shared.constants.CastEnabledKey
+import com.metrolist.shared.constants.CastTvReceiverHostKey
+import com.metrolist.shared.constants.CastTvReceiverNameKey
+import com.metrolist.shared.constants.CastTvReceiverPortKey
 import com.metrolist.shared.cast.CastWebLyricsTheme
 import com.metrolist.shared.cast.GoogleCastMode
 import com.metrolist.shared.constants.CastGoogleCastModeKey
@@ -441,6 +444,9 @@ class Settings(
     var miniPlayerBackgroundStyle by preference("DEFAULT")
     var playerThumbnailStyle by preference(PlayerThumbnailStyle.COMPACT)
     var castEnabled by preference(CastEnabledKey, true)
+    var castTvReceiverHost by preference(CastTvReceiverHostKey, "")
+    var castTvReceiverPort by preference(CastTvReceiverPortKey, 5555)
+    var castTvReceiverName by preference(CastTvReceiverNameKey, "")
     var castLyricsVideoEnabled by preference(CastLyricsVideoEnabledKey, true)
     private var castGoogleCastModeRaw by preference(CastGoogleCastModeKey, "")
     var castGoogleCastMode: GoogleCastMode
