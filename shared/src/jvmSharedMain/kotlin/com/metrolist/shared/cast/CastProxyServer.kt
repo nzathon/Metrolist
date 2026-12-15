@@ -185,6 +185,28 @@ internal class CastProxyServer(
     @Volatile private var lastWebReportAtMs = 0L
     @Volatile private var lastWebActivityAtMs = 0L
     @Volatile private var lastWebReport: WebReceiverReport? = null
+    private val renderedIndexHtmlBytes: ByteArray by lazy {
+        CastWebLyricsReceiverHtml.render(webReceiverToken).toByteArray(Charsets.UTF_8)
+    }
+    @Volatile private var cachedSnapshotJson: CachedSnapshotJson? = null
+    @Volatile private var cachedArtwork: CachedArtwork? = null
+
+    private class CachedSnapshotJson(
+        val gen: Long,
+        val cmdSeq: Long,
+        val themeSeq: Long,
+        val lyricsSeq: Long,
+        val volumeSeq: Long,
+        val bytes: ByteArray,
+    )
+
+    private class CachedArtwork(
+        val path: String,
+        val length: Long,
+        val lastModified: Long,
+        val mime: String,
+        val bytes: ByteArray,
+    )
 
     @Volatile private var currentStream = Stream(media)
     private val streams = ConcurrentHashMap<String, Stream>().apply { put(currentStream.token, currentStream) }
@@ -821,8 +843,7 @@ internal class CastProxyServer(
                     lastWebActivityAtMs = System.currentTimeMillis()
                     _webReceiverAttached.value = true
                 }
-                val body = CastWebLyricsReceiverHtml.render(webReceiverToken).toByteArray(Charsets.UTF_8)
-                writeBytesResponse(socket, "text/html; charset=utf-8", body, sendBody = method == "GET")
+                writeBytesResponse(socket, "text/html; charset=utf-8", renderedIndexHtmlBytes, sendBody = method == "GET")
             }
             (method == "GET" || method == "HEAD") && subPath == "qr.svg" -> {
                 val svg = buildQrSvg(companionLyricsUrl()).toByteArray(Charsets.UTF_8)
@@ -830,21 +851,33 @@ internal class CastProxyServer(
             }
             (method == "GET" || method == "HEAD") && subPath == "artwork" -> {
                 val file = synchronized(webStateLock) { webSnapshot.localArtworkFile }
-                val bytes =
-                    file
-                        ?.takeIf { it.isFile && it.canRead() && it.length() in 1L..8_388_608L }
-                        ?.let { runCatching { it.readBytes() }.getOrNull() }
-                if (bytes == null) {
+                val validFile = file?.takeIf { it.isFile && it.canRead() && it.length() in 1L..8_388_608L }
+                if (validFile == null) {
                     writeError(socket, 404, "Not Found")
                     return
                 }
-                val mime =
-                    when {
-                        bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "image/jpeg"
-                        bytes.size >= 4 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() -> "image/webp"
-                        else -> "image/png"
+                val filePath = validFile.absolutePath
+                val fileLen = validFile.length()
+                val fileMtime = validFile.lastModified()
+                val cached =
+                    cachedArtwork?.takeIf {
+                        it.path == filePath && it.length == fileLen && it.lastModified == fileMtime
                     }
-                writeBytesResponse(socket, mime, bytes, sendBody = method == "GET")
+                val resolved =
+                    cached ?: run {
+                        val bytes = runCatching { validFile.readBytes() }.getOrNull() ?: run {
+                            writeError(socket, 404, "Not Found")
+                            return
+                        }
+                        val mime =
+                            when {
+                                bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "image/jpeg"
+                                bytes.size >= 4 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() -> "image/webp"
+                                else -> "image/png"
+                            }
+                        CachedArtwork(filePath, fileLen, fileMtime, mime, bytes).also { cachedArtwork = it }
+                    }
+                writeBytesResponse(socket, resolved.mime, resolved.bytes, sendBody = method == "GET")
             }
             (method == "GET" || method == "HEAD") && subPath == "state" -> {
                 val params = parseQueryParams(query)
@@ -859,14 +892,14 @@ internal class CastProxyServer(
                 val clientLyrics = params["lyrics"]?.toLongOrNull()
                 val clientVol = params["vol"]?.toLongOrNull()
                 val snapshot = synchronized(webStateLock) { webSnapshot }
-                val jsonText =
+                val jsonBytes =
                     when {
                         isReadOnly &&
                             clientGen != null &&
                             clientGen == snapshot.gen &&
                             clientLyrics != null &&
                             clientLyrics == snapshot.lyricsSeq ->
-                            serializeCompanionPlaybackState(snapshot)
+                            serializeCompanionPlaybackState(snapshot).toByteArray(Charsets.UTF_8)
                         !isReadOnly &&
                             clientGen != null &&
                             clientCmd != null &&
@@ -878,13 +911,37 @@ internal class CastProxyServer(
                             clientTheme == snapshot.themeSeq &&
                             clientLyrics == snapshot.lyricsSeq &&
                             clientVol == snapshot.volumeSeq ->
-                            """{"unchanged":true}"""
-                        else -> serializeWebSnapshot(snapshot)
+                            UNCHANGED_JSON_BYTES
+                        else -> {
+                            val cached =
+                                cachedSnapshotJson?.takeIf {
+                                    it.gen == snapshot.gen &&
+                                        it.cmdSeq == snapshot.cmdSeq &&
+                                        it.themeSeq == snapshot.themeSeq &&
+                                        it.lyricsSeq == snapshot.lyricsSeq &&
+                                        it.volumeSeq == snapshot.volumeSeq
+                                }
+                            if (cached != null) {
+                                cached.bytes
+                            } else {
+                                val bytes = serializeWebSnapshot(snapshot).toByteArray(Charsets.UTF_8)
+                                cachedSnapshotJson =
+                                    CachedSnapshotJson(
+                                        gen = snapshot.gen,
+                                        cmdSeq = snapshot.cmdSeq,
+                                        themeSeq = snapshot.themeSeq,
+                                        lyricsSeq = snapshot.lyricsSeq,
+                                        volumeSeq = snapshot.volumeSeq,
+                                        bytes = bytes,
+                                    )
+                                bytes
+                            }
+                        }
                     }
                 writeBytesResponse(
                     socket,
                     "application/json; charset=utf-8",
-                    jsonText.toByteArray(Charsets.UTF_8),
+                    jsonBytes,
                     sendBody = method == "GET",
                 )
             }
@@ -1168,6 +1225,7 @@ internal class CastProxyServer(
 }
 
 private const val PROXY_WORKERS = 16
+private val UNCHANGED_JSON_BYTES = """{"unchanged":true}""".toByteArray(Charsets.UTF_8)
 private const val PROXY_BACKLOG = 32
 private const val ACCEPT_THREAD_JOIN_TIMEOUT_MS = 2_000L
 private const val MAX_UPSTREAM_RETRIES = 3

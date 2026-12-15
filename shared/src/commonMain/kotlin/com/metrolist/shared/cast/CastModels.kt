@@ -35,6 +35,7 @@ enum class CastWebLyricsTheme(
     FULL_LYRICS("full_lyrics"),
     MINIMAL("minimal"),
     VINYL("vinyl"),
+    PURE_BLACK("pure_black"),
     ;
 
     companion object {

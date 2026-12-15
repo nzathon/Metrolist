@@ -92,6 +92,7 @@ import com.metrolist.shared.generated.resources.cast_web_lyrics_font_small
 import com.metrolist.shared.generated.resources.cast_web_lyrics_theme
 import com.metrolist.shared.generated.resources.cast_web_lyrics_theme_full
 import com.metrolist.shared.generated.resources.cast_web_lyrics_theme_minimal
+import com.metrolist.shared.generated.resources.cast_web_lyrics_theme_pure_black
 import com.metrolist.shared.generated.resources.cast_web_lyrics_theme_split
 import com.metrolist.shared.generated.resources.cast_web_lyrics_theme_vinyl
 import com.metrolist.shared.generated.resources.close
@@ -586,6 +587,7 @@ private fun WebLyricsCastControlsCard(
                                 CastWebLyricsTheme.FULL_LYRICS -> Res.string.cast_web_lyrics_theme_full
                                 CastWebLyricsTheme.MINIMAL -> Res.string.cast_web_lyrics_theme_minimal
                                 CastWebLyricsTheme.VINYL -> Res.string.cast_web_lyrics_theme_vinyl
+                                CastWebLyricsTheme.PURE_BLACK -> Res.string.cast_web_lyrics_theme_pure_black
                             },
                         )
                     ExpressiveFilterChip(

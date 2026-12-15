@@ -95,6 +95,7 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                         SettingsChoice(CastWebLyricsTheme.FULL_LYRICS.storageValue, stringResource(Res.string.cast_web_lyrics_theme_full)),
                         SettingsChoice(CastWebLyricsTheme.MINIMAL.storageValue, stringResource(Res.string.cast_web_lyrics_theme_minimal)),
                         SettingsChoice(CastWebLyricsTheme.VINYL.storageValue, stringResource(Res.string.cast_web_lyrics_theme_vinyl)),
+                        SettingsChoice(CastWebLyricsTheme.PURE_BLACK.storageValue, stringResource(Res.string.cast_web_lyrics_theme_pure_black)),
                     )
                 val selectedWebTheme = settings.castWebLyricsTheme
                 choice(

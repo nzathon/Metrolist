@@ -5946,6 +5946,7 @@
     <string name="cast_web_lyrics_theme_full">Full lyrics</string>
     <string name="cast_web_lyrics_theme_minimal">Minimal</string>
     <string name="cast_web_lyrics_theme_vinyl">Vinyl</string>
+    <string name="cast_web_lyrics_theme_pure_black">Pure black</string>
     <string name="cast_web_lyrics_companion_title">Watch lyrics on another phone</string>
     <string name="cast_web_lyrics_companion_description">Open this link in a browser on the same Wi-Fi to view live synced lyrics without duplicate audio</string>
     <string name="cast_web_lyrics_copy_link">Copy link</string>

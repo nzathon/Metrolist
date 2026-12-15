@@ -523,6 +523,42 @@ internal object CastWebLyricsReceiverHtml {
     width: min(36vh, 380px);
   }
 
+  /* Theme: PURE BLACK (OLED true black #000000) */
+  body.theme-is-pure-black {
+    background: #000000 !important;
+  }
+  body.theme-is-pure-black .backdrop,
+  body.theme-is-pure-black .scrim {
+    display: none !important;
+  }
+  .stage.theme-pure_black.no-lyrics {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+  }
+  .stage.theme-pure_black.no-lyrics .meta-col {
+    align-items: center;
+    max-width: 560px;
+  }
+  .stage.theme-pure_black.no-lyrics .art-wrap {
+    width: min(34vh, 360px);
+  }
+  .stage.theme-pure_black.no-lyrics .lyrics-col {
+    display: none;
+  }
+  .stage.theme-pure_black .art-wrap {
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.14);
+  }
+  .stage.theme-pure_black .lyric-line {
+    opacity: 0.24;
+  }
+  .stage.theme-pure_black .lyric-line.past {
+    opacity: 0.18;
+  }
+  .stage.theme-pure_black .lyric-line.near {
+    opacity: 0.48;
+  }
+
   /* Companion mode floating theme bar */
   .companion-bar {
     position: fixed;
@@ -932,6 +968,7 @@ internal object CastWebLyricsReceiverHtml {
     <button class="theme-btn" data-theme="full_lyrics">Full</button>
     <button class="theme-btn" data-theme="minimal">Minimal</button>
     <button class="theme-btn" data-theme="vinyl">Vinyl</button>
+    <button class="theme-btn" data-theme="pure_black">Black</button>
   </div>
 
   <audio id="audio" preload="auto"></audio>
@@ -976,7 +1013,7 @@ internal object CastWebLyricsReceiverHtml {
     pausedQrImg.src = "/receiver/" + TOKEN + "/qr.svg";
   }
 
-  var VALID_THEMES = { split: true, full_lyrics: true, minimal: true, vinyl: true };
+  var VALID_THEMES = { split: true, full_lyrics: true, minimal: true, vinyl: true, pure_black: true };
 
   var FONT_SCALE_FACTORS = { small: 0.84, normal: 1, large: 1.22, extra_large: 1.46 };
 
@@ -1161,8 +1198,11 @@ internal object CastWebLyricsReceiverHtml {
   function applyTheme(nextTheme) {
     var safe = VALID_THEMES[nextTheme] ? nextTheme : "split";
     state.theme = safe;
-    stage.classList.remove("theme-split", "theme-full_lyrics", "theme-minimal", "theme-vinyl");
+    stage.classList.remove("theme-split", "theme-full_lyrics", "theme-minimal", "theme-vinyl", "theme-pure_black");
     stage.classList.add("theme-" + safe);
+    if (document.body) {
+      document.body.classList.toggle("theme-is-pure-black", safe === "pure_black");
+    }
     for (var i = 0; i < themeBtns.length; i++) {
       var btn = themeBtns[i];
       if (btn.getAttribute("data-theme") === safe) btn.classList.add("active");
@@ -1939,10 +1979,24 @@ internal object CastWebLyricsReceiverHtml {
   document.addEventListener("pointerdown", onUserActivity);
   applyTheme("split");
   applyFontScale("normal");
-  pollState();
-  setInterval(pollState, READ_ONLY ? 850 : 500);
+  function nextPollIntervalMs() {
+    if (READ_ONLY) {
+      return state.companionPlaying ? 850 : 1600;
+    }
+    var isIdlePaused = audio.paused && state.pausedSinceAt !== null && (performance.now() - state.pausedSinceAt) >= 20000;
+    return isIdlePaused ? 1500 : 500;
+  }
+  function schedulePoll() {
+    pollState();
+    setTimeout(schedulePoll, nextPollIntervalMs());
+  }
+  schedulePoll();
   if (!READ_ONLY) {
-    setInterval(function() { sendReport(false); }, 1000);
+    setInterval(function() {
+      if (!audio.paused && !audio.ended) {
+        sendReport(false);
+      }
+    }, 1000);
   }
   wakeTick();
 
