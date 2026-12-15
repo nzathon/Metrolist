@@ -763,19 +763,21 @@ internal object CastWebLyricsReceiverHtml {
     height: 100%;
     object-fit: cover;
     opacity: 0;
-    transition: opacity 0.45s ease;
+    transition: opacity 0.65s ease;
   }
   body.tv-webview .bg-canvas.ready {
     opacity: 1;
   }
   body.tv-webview .backdrop,
-  body.tv-webview .stage,
+  body.tv-webview .stage {
+    transition: opacity 0.85s ease !important;
+  }
   body.tv-webview .scrim {
-    transition: none !important;
+    transition: background 0.5s ease !important;
   }
   body.tv-webview .art-wrap {
     box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
-    transition: transform 0.35s var(--ease), opacity 0.35s ease;
+    transition: transform 0.65s var(--ease), opacity 0.5s ease;
   }
   body.tv-webview .vinyl-disc {
     box-shadow: 0 12px 28px rgba(0, 0, 0, 0.58);
@@ -785,11 +787,11 @@ internal object CastWebLyricsReceiverHtml {
     mask-image: none !important;
   }
   body.tv-webview .lyrics-track {
-    transition: transform 0.42s var(--ease);
+    transition: transform 0.58s var(--ease);
   }
   body.tv-webview .lyric-line {
     filter: none !important;
-    transition: transform 0.36s var(--ease), opacity 0.32s ease !important;
+    transition: transform 0.50s var(--ease), opacity 0.44s ease !important;
   }
   body.tv-webview .lyric-line.past,
   body.tv-webview .lyric-line.near,
@@ -803,22 +805,38 @@ internal object CastWebLyricsReceiverHtml {
     text-shadow: none;
   }
   body.tv-webview .word {
-    display: inline;
+    display: inline-block;
+    position: relative;
+    vertical-align: baseline;
+    --rp: 100%;
     background-image: none !important;
     -webkit-background-clip: border-box !important;
     background-clip: border-box !important;
     -webkit-text-fill-color: currentColor !important;
-    color: rgba(255, 255, 255, 0.38);
+    color: rgba(255, 255, 255, 0.36);
     will-change: auto;
-    transition: color 0.14s ease;
+    transition: transform 0.24s var(--ease);
+  }
+  body.tv-webview .word::after {
+    content: attr(data-t);
+    position: absolute;
+    inset: 0;
+    color: #ffffff;
+    pointer-events: none;
+    display: none;
+  }
+  body.tv-webview .lyric-line.active .word.word-active::after {
+    display: block;
+    -webkit-clip-path: inset(-2px var(--rp, 100%) -4px 0);
+    clip-path: inset(-2px var(--rp, 100%) -4px 0);
   }
   body.tv-webview .lyric-line.past .word,
-  body.tv-webview .lyric-line.active .word.word-active,
   body.tv-webview .lyric-line.active .word.word-done {
     color: #ffffff;
+    --rp: 0%;
   }
   body.tv-webview .lyric-line.active .word.word-active {
-    transform: none;
+    transform: translate3d(0, -2px, 0) scale(1.03);
     filter: none !important;
   }
   body.tv-webview .stage.theme-full_lyrics .meta-col,
@@ -1287,6 +1305,9 @@ internal object CastWebLyricsReceiverHtml {
           var span = document.createElement("span");
           span.className = "word";
           span.textContent = wordText;
+          if (IS_TV_WEBVIEW) {
+            span.setAttribute("data-t", wordText);
+          }
           if (isCjk) {
             main.appendChild(span);
           } else {
@@ -1914,7 +1935,7 @@ internal object CastWebLyricsReceiverHtml {
         timeTotalEl.textContent = totalFmt;
       }
       var rawProgress = Math.min(100, Math.max(0, (posMs / durMs) * 100));
-      var nextProgress = (IS_TV_WEBVIEW ? (Math.round(rawProgress * 5) / 5).toFixed(1) : rawProgress.toFixed(2)) + "%";
+      var nextProgress = rawProgress.toFixed(2) + "%";
       if (nextProgress !== domCache.progress) {
         domCache.progress = nextProgress;
         progressFill.style.width = nextProgress;
@@ -1952,10 +1973,12 @@ internal object CastWebLyricsReceiverHtml {
           var wd = words[wi];
           var spanMs = Math.max(1, wd.endMs - wd.startMs);
           var rawP = (lyricPos - wd.startMs) / spanMs;
-          if (!IS_TV_WEBVIEW) {
-            var pct = rawP <= 0 ? 0 : (rawP >= 1 ? 100 : Math.round(rawP * 100));
-            if (pct !== wd.lastP) {
-              wd.lastP = pct;
+          var pct = rawP <= 0 ? 0 : (rawP >= 1 ? 100 : Math.round(rawP * 100));
+          if (pct !== wd.lastP) {
+            wd.lastP = pct;
+            if (IS_TV_WEBVIEW) {
+              wd.el.style.setProperty("--rp", (100 - pct) + "%");
+            } else {
               wd.el.style.setProperty("--p", pct + "%");
             }
           }
