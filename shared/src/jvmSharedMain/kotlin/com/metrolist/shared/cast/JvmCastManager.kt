@@ -98,6 +98,7 @@ class JvmCastManager(
     private var discoveryJob: Job? = null
     private var sessionStateJob: Job? = null
     private var remoteActionsJob: Job? = null
+    private var tvReceiverOpenJob: Job? = null
     private var streamRequestJob: Job? = null
     @Volatile private var session: CastSession? = null
     private var proxy: CastProxyServer? = null
@@ -370,9 +371,11 @@ class JvmCastManager(
                     if (autoplay && device.protocol != CastProtocol.LOCAL_WEB) watchStreamRequest(nextProxy, nextMediaGeneration)
                     if (device.isTvReceiver) {
                         val openUrl = nextProxy.shortWebPlayerUrl()
-                        scope.launch(Dispatchers.IO) {
-                            runCatching { onOpenTvReceiverUrl?.invoke(device, openUrl) }
-                        }
+                        tvReceiverOpenJob?.cancel()
+                        tvReceiverOpenJob =
+                            scope.launch(Dispatchers.IO) {
+                                runCatching { onOpenTvReceiverUrl?.invoke(device, openUrl) }
+                            }
                     }
                     true
                 } catch (e: CancellationException) {
@@ -806,6 +809,8 @@ class JvmCastManager(
             sessionStateJob = null
             remoteActionsJob?.cancel()
             remoteActionsJob = null
+            tvReceiverOpenJob?.cancel()
+            tvReceiverOpenJob = null
             completeCastDisconnect(
                 finalState = finalState,
                 closeResources = {

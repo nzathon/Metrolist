@@ -51,6 +51,7 @@ internal object CastWebLyricsReceiverHtml {
     animation: auraDrift 26s ease-in-out infinite alternate;
   }
   .bg-art.ready { opacity: 1; }
+  .bg-canvas { display: none; }
   .scrim {
     position: fixed;
     inset: 0;
@@ -703,6 +704,78 @@ internal object CastWebLyricsReceiverHtml {
     }
   }
 
+  /* Android TV WebView GPU-safe mode: prevent compositor thrashing, flicker, and freezes */
+  body.tv-webview .bg-art {
+    display: none !important;
+    animation: none !important;
+  }
+  body.tv-webview .bg-canvas {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.45s ease;
+  }
+  body.tv-webview .bg-canvas.ready {
+    opacity: 1;
+  }
+  body.tv-webview .backdrop,
+  body.tv-webview .stage,
+  body.tv-webview .scrim {
+    transition: none !important;
+  }
+  body.tv-webview .art-wrap {
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+    transition: transform 0.35s var(--ease), opacity 0.35s ease;
+  }
+  body.tv-webview .vinyl-disc {
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.58);
+  }
+  body.tv-webview .lyrics-col {
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }
+  body.tv-webview .lyrics-track {
+    transition: transform 0.42s var(--ease);
+  }
+  body.tv-webview .lyric-line {
+    filter: none !important;
+    transition: transform 0.36s var(--ease), opacity 0.32s ease !important;
+  }
+  body.tv-webview .lyric-line.past,
+  body.tv-webview .lyric-line.near,
+  body.tv-webview .lyric-line.active,
+  body.tv-webview .stage.theme-minimal:not(.plain-lyrics) .lyric-line,
+  body.tv-webview .stage.theme-minimal:not(.plain-lyrics) .lyric-line.near,
+  body.tv-webview .stage.theme-minimal:not(.plain-lyrics) .lyric-line.active {
+    filter: none !important;
+  }
+  body.tv-webview .lyric-line.active .line-main.plain-line {
+    text-shadow: none;
+  }
+  body.tv-webview .word {
+    will-change: auto;
+    transition: none;
+  }
+  body.tv-webview .lyric-line.active .word.word-active {
+    transform: translate3d(0, -1px, 0);
+    filter: none !important;
+  }
+  body.tv-webview .stage.theme-full_lyrics .meta-col,
+  body.tv-webview .companion-bar,
+  body.tv-webview .osd-toast,
+  body.tv-webview .audio-unlock-prompt,
+  body.tv-webview .up-next-pill,
+  body.tv-webview .paused-qr-card {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: rgba(12, 15, 22, 0.94);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  }
+
   @media (max-width: 820px) {
     .stage:not(.no-lyrics),
     .stage.theme-full_lyrics,
@@ -784,6 +857,7 @@ internal object CastWebLyricsReceiverHtml {
 <body>
   <div id="backdropEl" class="backdrop">
     <img id="bgArt" class="bg-art" alt="">
+    <canvas id="bgCanvas" class="bg-canvas" width="96" height="96"></canvas>
   </div>
   <div class="scrim"></div>
   <div id="osdToast" class="osd-toast"></div>
@@ -845,6 +919,10 @@ internal object CastWebLyricsReceiverHtml {
 (function() {
   var TOKEN = "__RECEIVER_TOKEN__";
   var READ_ONLY = /[?&](readonly=1|mode=view)\b/.test(window.location.search || "");
+  var IS_TV_WEBVIEW = /MetrolistTvReceiver/i.test(navigator.userAgent || "");
+  if (IS_TV_WEBVIEW && document.body) {
+    document.body.classList.add("tv-webview");
+  }
   var STATE_URL = "/receiver/" + TOKEN + "/state";
   var REPORT_URL = "/receiver/" + TOKEN + "/report";
   var CONTROL_URL = "/receiver/" + TOKEN + "/control";
@@ -965,10 +1043,68 @@ internal object CastWebLyricsReceiverHtml {
     }
   }
 
+  var bgCanvas = document.getElementById("bgCanvas");
+  var bgScratchCanvas = null;
+  var domCache = {
+    playing: null,
+    badge: "",
+    pausedQr: null,
+    upNext: null,
+    dimmed: false,
+    timeCur: "",
+    timeTotal: "",
+    progress: ""
+  };
+
+  function setStatusBadge(text) {
+    if (text !== domCache.badge) {
+      domCache.badge = text;
+      statusBadge.textContent = text;
+    }
+  }
+
+  function drawTvBackdropCanvas(img) {
+    if (!IS_TV_WEBVIEW || !bgCanvas || !img) return;
+    try {
+      if (!bgScratchCanvas) {
+        bgScratchCanvas = document.createElement("canvas");
+        bgScratchCanvas.width = 18;
+        bgScratchCanvas.height = 18;
+      }
+      var sctx = bgScratchCanvas.getContext("2d");
+      var bctx = bgCanvas.getContext("2d");
+      if (!sctx || !bctx) return;
+      sctx.clearRect(0, 0, 18, 18);
+      sctx.drawImage(img, 0, 0, 18, 18);
+      bctx.fillStyle = "#08090d";
+      bctx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+      bctx.save();
+      bctx.globalAlpha = 0.52;
+      bctx.imageSmoothingEnabled = true;
+      bctx.drawImage(bgScratchCanvas, 0, 0, bgCanvas.width, bgCanvas.height);
+      bctx.restore();
+      bctx.fillStyle = "rgba(8, 9, 13, 0.34)";
+      bctx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+      bgCanvas.classList.add("ready");
+    } catch (e) {}
+  }
+
+  function clearTvBackdropCanvas() {
+    if (!bgCanvas) return;
+    bgCanvas.classList.remove("ready");
+    try {
+      var bctx = bgCanvas.getContext("2d");
+      if (bctx) bctx.clearRect(0, 0, bgCanvas.width, bgCanvas.height);
+    } catch (e) {}
+  }
+
   function resetDimTimer() {
     state.pausedSinceAt = null;
-    if (stage) stage.classList.remove("is-dimmed");
-    if (backdropEl) backdropEl.classList.remove("is-dimmed");
+    if (domCache.dimmed) {
+      domCache.dimmed = false;
+      if (stage) stage.classList.remove("is-dimmed");
+      if (backdropEl) backdropEl.classList.remove("is-dimmed");
+    }
   }
 
   function applyFontScale(nextScale) {
@@ -1019,10 +1155,16 @@ internal object CastWebLyricsReceiverHtml {
   coverArt.addEventListener("load", function() {
     coverArt.classList.add("ready");
     artFallback.style.display = "none";
+    if (IS_TV_WEBVIEW) {
+      drawTvBackdropCanvas(coverArt);
+    }
   });
   coverArt.addEventListener("error", function() {
     coverArt.classList.remove("ready");
     artFallback.style.display = "flex";
+    if (IS_TV_WEBVIEW) {
+      clearTvBackdropCanvas();
+    }
   });
   bgArt.addEventListener("load", function() {
     bgArt.classList.add("ready");
@@ -1159,23 +1301,30 @@ internal object CastWebLyricsReceiverHtml {
     titleEl.textContent = trackTitle;
     artistEl.textContent = trackArtist;
     albumEl.textContent = trackAlbum;
-    timeTotalEl.textContent = formatMs(state.durationMs);
+    var totalFormatted = formatMs(state.durationMs);
+    domCache.timeTotal = totalFormatted;
+    timeTotalEl.textContent = totalFormatted;
 
     var art = data.artworkUrl || "";
     if (art !== state.lastArtwork) {
       state.lastArtwork = art;
       if (art) {
         coverArt.classList.remove("ready");
-        bgArt.classList.remove("ready");
         coverArt.src = art;
-        bgArt.src = art;
         vinylArt.src = art;
+        if (IS_TV_WEBVIEW) {
+          clearTvBackdropCanvas();
+        } else {
+          bgArt.classList.remove("ready");
+          bgArt.src = art;
+        }
       } else {
         coverArt.removeAttribute("src");
         bgArt.removeAttribute("src");
         vinylArt.removeAttribute("src");
         coverArt.classList.remove("ready");
         bgArt.classList.remove("ready");
+        clearTvBackdropCanvas();
         artFallback.style.display = "flex";
       }
     }
@@ -1202,6 +1351,7 @@ internal object CastWebLyricsReceiverHtml {
       }
       sendReport(true);
     }
+    wakeTick();
   }
 
   function applyCompanionPlayback(pb) {
@@ -1221,6 +1371,7 @@ internal object CastWebLyricsReceiverHtml {
     if (pb.durationMs && pb.durationMs > 0) {
       state.durationMs = pb.durationMs;
     }
+    wakeTick();
   }
 
   function currentCompanionPosMs(now) {
@@ -1252,6 +1403,7 @@ internal object CastWebLyricsReceiverHtml {
       }
     }
     sendReport(true);
+    wakeTick();
   }
 
   function sendRemoteControl(action, positionMs, osdLabel) {
@@ -1407,6 +1559,7 @@ internal object CastWebLyricsReceiverHtml {
       audio.addEventListener(evt, function() {
         if (evt === "play" || evt === "playing") setAudioUnlockVisible(false);
         sendReport(true);
+        wakeTick();
       });
     });
   }
@@ -1418,10 +1571,16 @@ internal object CastWebLyricsReceiverHtml {
     if (!READ_ONLY && state.gen > 0 && (immediate || consecutivePollFailures >= 2)) {
       state.desiredPlaying = false;
       if (!audio.paused) audio.pause();
-      statusBadge.textContent = "Disconnected";
+      if (immediate && audio.hasAttribute("src")) {
+        audio.removeAttribute("src");
+        audio.load();
+      }
+      setStatusBadge("Disconnected");
+      wakeTick();
     } else if (READ_ONLY && state.gen > 0 && (immediate || consecutivePollFailures >= 3)) {
       state.companionPlaying = false;
-      statusBadge.textContent = "Disconnected";
+      setStatusBadge("Disconnected");
+      wakeTick();
     }
   }
   function pollState() {
@@ -1563,7 +1722,28 @@ internal object CastWebLyricsReceiverHtml {
     lyricsTrack.style.transform = "translate3d(0, " + Math.round(targetY) + "px, 0)";
   }
 
+  var tickRafId = 0;
+  var tickTimeoutId = 0;
+  function scheduleNextTick(activeMotion) {
+    if (tickRafId || tickTimeoutId) return;
+    if (activeMotion) {
+      tickRafId = requestAnimationFrame(tick);
+    } else {
+      tickTimeoutId = setTimeout(tick, 250);
+    }
+  }
+  function wakeTick() {
+    if (tickRafId) return;
+    if (tickTimeoutId) {
+      clearTimeout(tickTimeoutId);
+      tickTimeoutId = 0;
+    }
+    tickRafId = requestAnimationFrame(tick);
+  }
+
   function tick() {
+    tickRafId = 0;
+    tickTimeoutId = 0;
     var durMs;
     var posMs;
     var playing;
@@ -1586,31 +1766,44 @@ internal object CastWebLyricsReceiverHtml {
       ended = Boolean(audio.ended);
     }
 
-    if (playing) stage.classList.add("is-playing");
-    else stage.classList.remove("is-playing");
+    if (playing !== domCache.playing) {
+      domCache.playing = playing;
+      if (playing) stage.classList.add("is-playing");
+      else stage.classList.remove("is-playing");
+    }
 
-    if (ended) statusBadge.textContent = "Ended";
-    else if (buffering) statusBadge.textContent = "Buffering";
-    else if (playing) statusBadge.textContent = READ_ONLY ? "Synced" : "Live";
-    else if (consecutivePollFailures >= 2 && state.gen > 0) statusBadge.textContent = "Disconnected";
-    else statusBadge.textContent = "Paused";
+    var nextBadge = ended
+      ? "Ended"
+      : (buffering
+        ? "Buffering"
+        : (playing
+          ? (READ_ONLY ? "Synced" : "Live")
+          : ((consecutivePollFailures >= 2 && state.gen > 0) ? "Disconnected" : "Paused")));
+    setStatusBadge(nextBadge);
 
     if (pausedQrCard) {
       var showPausedQr = !READ_ONLY && state.gen > 0 && !playing && !buffering && (!state.desiredPlaying || ended);
-      pausedQrCard.classList.toggle("visible", showPausedQr);
+      if (showPausedQr !== domCache.pausedQr) {
+        domCache.pausedQr = showPausedQr;
+        pausedQrCard.classList.toggle("visible", showPausedQr);
+      }
     }
 
     if (upNextPill) {
       var remainingMs = durMs > 0 ? (durMs - posMs) : 0;
       var showUpNext = !READ_ONLY && state.gen > 0 && Boolean(state.upNextTitle) && durMs > 20000 && remainingMs <= 12000 && remainingMs > 400 && !ended;
-      upNextPill.classList.toggle("visible", showUpNext);
+      if (showUpNext !== domCache.upNext) {
+        domCache.upNext = showUpNext;
+        upNextPill.classList.toggle("visible", showUpNext);
+      }
     }
 
     if (!READ_ONLY && state.gen > 0 && !playing && !buffering) {
       var nowDim = performance.now();
       if (state.pausedSinceAt === null) {
         state.pausedSinceAt = nowDim;
-      } else if (nowDim - state.pausedSinceAt >= 20000) {
+      } else if (!domCache.dimmed && nowDim - state.pausedSinceAt >= 20000) {
+        domCache.dimmed = true;
         stage.classList.add("is-dimmed");
         if (backdropEl) backdropEl.classList.add("is-dimmed");
       }
@@ -1618,11 +1811,25 @@ internal object CastWebLyricsReceiverHtml {
       resetDimTimer();
     }
 
-    timeCurrentEl.textContent = formatMs(posMs);
+    var curFormatted = formatMs(posMs);
+    if (curFormatted !== domCache.timeCur) {
+      domCache.timeCur = curFormatted;
+      timeCurrentEl.textContent = curFormatted;
+    }
     if (durMs > 0) {
-      timeTotalEl.textContent = formatMs(durMs);
-      progressFill.style.width = Math.min(100, Math.max(0, (posMs / durMs) * 100)).toFixed(2) + "%";
-    } else {
+      var totalFmt = formatMs(durMs);
+      if (totalFmt !== domCache.timeTotal) {
+        domCache.timeTotal = totalFmt;
+        timeTotalEl.textContent = totalFmt;
+      }
+      var rawProgress = Math.min(100, Math.max(0, (posMs / durMs) * 100));
+      var nextProgress = (IS_TV_WEBVIEW ? (Math.round(rawProgress * 5) / 5).toFixed(1) : rawProgress.toFixed(2)) + "%";
+      if (nextProgress !== domCache.progress) {
+        domCache.progress = nextProgress;
+        progressFill.style.width = nextProgress;
+      }
+    } else if (domCache.progress !== "0%") {
+      domCache.progress = "0%";
       progressFill.style.width = "0%";
     }
 
@@ -1638,7 +1845,9 @@ internal object CastWebLyricsReceiverHtml {
           if (i === activeIdx) cls += " active";
           else if (i < activeIdx) cls += " past";
           if (Math.abs(i - activeIdx) === 1) cls += " near";
-          node.className = cls;
+          if (node.className !== cls) {
+            node.className = cls;
+          }
         }
         centerActiveLine(activeIdx);
       }
@@ -1652,7 +1861,11 @@ internal object CastWebLyricsReceiverHtml {
           var wd = words[wi];
           var spanMs = Math.max(1, wd.endMs - wd.startMs);
           var rawP = (lyricPos - wd.startMs) / spanMs;
-          var pct = rawP <= 0 ? 0 : rawP >= 1 ? 100 : Math.round(rawP * 100);
+          var pct = rawP <= 0
+            ? 0
+            : (rawP >= 1
+              ? 100
+              : (IS_TV_WEBVIEW ? Math.min(100, Math.round(rawP * 25) * 4) : Math.round(rawP * 100)));
           if (pct !== wd.lastP) {
             wd.lastP = pct;
             wd.el.style.setProperty("--p", pct + "%");
@@ -1666,11 +1879,15 @@ internal object CastWebLyricsReceiverHtml {
       }
     }
 
-    requestAnimationFrame(tick);
+    scheduleNextTick(playing || buffering);
   }
 
-  document.addEventListener("keydown", resetDimTimer);
-  document.addEventListener("pointerdown", resetDimTimer);
+  function onUserActivity() {
+    resetDimTimer();
+    wakeTick();
+  }
+  document.addEventListener("keydown", onUserActivity);
+  document.addEventListener("pointerdown", onUserActivity);
   applyTheme("split");
   applyFontScale("normal");
   pollState();
@@ -1678,7 +1895,7 @@ internal object CastWebLyricsReceiverHtml {
   if (!READ_ONLY) {
     setInterval(function() { sendReport(false); }, 1000);
   }
-  requestAnimationFrame(tick);
+  wakeTick();
 
   if (!READ_ONLY && /CrKey|Chromecast/i.test(navigator.userAgent || "")) {
     try {

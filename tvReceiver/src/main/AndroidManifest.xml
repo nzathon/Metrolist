@@ -19,6 +19,7 @@
 
     <application
         android:allowBackup="false"
+        android:hardwareAccelerated="true"
         android:label="@string/app_name"
         android:usesCleartextTraffic="true"
         tools:ignore="MissingApplicationIcon,UsesCleartextTraffic">

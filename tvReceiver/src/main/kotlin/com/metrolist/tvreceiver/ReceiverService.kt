@@ -224,6 +224,7 @@ class ReceiverService : Service() {
     }
 
     private fun openReceiverUrl(url: String) {
+        val epoch = ReceiverActivity.beginOpenSession(url)
         val intent =
             Intent(this, ReceiverActivity::class.java).apply {
                 addFlags(
@@ -232,14 +233,17 @@ class ReceiverService : Service() {
                         Intent.FLAG_ACTIVITY_CLEAR_TOP,
                 )
                 putExtra(ReceiverActivity.EXTRA_URL, url)
+                putExtra(ReceiverActivity.EXTRA_EPOCH, epoch)
             }
         startActivity(intent)
     }
 
     private fun closeReceiverActivity() {
+        val epoch = ReceiverActivity.markSessionClosed()
         val closeBroadcast =
             Intent(ReceiverActivity.ACTION_CLOSE_RECEIVER).apply {
                 setPackage(packageName)
+                putExtra(ReceiverActivity.EXTRA_EPOCH, epoch)
             }
         sendBroadcast(closeBroadcast)
     }
@@ -277,7 +281,7 @@ class ReceiverService : Service() {
         val overlayAllowed = Settings.canDrawOverlays(this)
         val deviceId = resolveDeviceId()
         val volume = String.format(Locale.US, "%.4f", currentMusicVolumeNormalized())
-        return """{"name":"${escapeJson(model)}","deviceId":"${escapeJson(deviceId)}","package":"$packageName","port":$PORT,"version":2,"overlayAllowed":$overlayAllowed,"volumeControl":true,"volume":$volume}"""
+        return """{"name":"${escapeJson(model)}","deviceId":"${escapeJson(deviceId)}","package":"$packageName","port":$PORT,"version":3,"overlayAllowed":$overlayAllowed,"volumeControl":true,"volume":$volume}"""
     }
 
     companion object {
