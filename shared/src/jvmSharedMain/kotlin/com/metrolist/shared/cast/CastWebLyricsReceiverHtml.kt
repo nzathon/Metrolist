@@ -1532,11 +1532,19 @@ internal object CastWebLyricsReceiverHtml {
         lastKeyActionAt = now;
         e.preventDefault();
         sendRemoteControl("PAUSE", 0, "Paused");
-      } else if (k === "MediaTrackNext" || k === "ArrowRight" || k === "ChannelUp" || code === 176 || code === 87 || code === 39 || code === 166 || code === 427) {
+      } else if (k === "ArrowRight" || code === 39) {
+        lastKeyActionAt = now;
+        e.preventDefault();
+        sendRemoteControl("SEEK_BY", 5000, "+5s");
+      } else if (k === "ArrowLeft" || code === 37) {
+        lastKeyActionAt = now;
+        e.preventDefault();
+        sendRemoteControl("SEEK_BY", -5000, "-5s");
+      } else if (k === "MediaTrackNext" || k === "ChannelUp" || code === 176 || code === 87 || code === 166 || code === 427) {
         lastKeyActionAt = now;
         e.preventDefault();
         sendRemoteControl("NEXT", 0, "Next Track");
-      } else if (k === "MediaTrackPrevious" || k === "ArrowLeft" || k === "ChannelDown" || code === 177 || code === 88 || code === 37 || code === 167 || code === 428) {
+      } else if (k === "MediaTrackPrevious" || k === "ChannelDown" || code === 177 || code === 88 || code === 167 || code === 428) {
         lastKeyActionAt = now;
         e.preventDefault();
         sendRemoteControl("PREVIOUS", 0, "Previous Track");
