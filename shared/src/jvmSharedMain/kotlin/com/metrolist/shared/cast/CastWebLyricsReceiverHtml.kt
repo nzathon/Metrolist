@@ -757,11 +757,22 @@ internal object CastWebLyricsReceiverHtml {
     text-shadow: none;
   }
   body.tv-webview .word {
+    display: inline;
+    background-image: none !important;
+    -webkit-background-clip: border-box !important;
+    background-clip: border-box !important;
+    -webkit-text-fill-color: currentColor !important;
+    color: rgba(255, 255, 255, 0.38);
     will-change: auto;
-    transition: none;
+    transition: color 0.14s ease;
+  }
+  body.tv-webview .lyric-line.past .word,
+  body.tv-webview .lyric-line.active .word.word-active,
+  body.tv-webview .lyric-line.active .word.word-done {
+    color: #ffffff;
   }
   body.tv-webview .lyric-line.active .word.word-active {
-    transform: translate3d(0, -1px, 0);
+    transform: none;
     filter: none !important;
   }
   body.tv-webview .stage.theme-full_lyrics .meta-col,
@@ -1861,14 +1872,12 @@ internal object CastWebLyricsReceiverHtml {
           var wd = words[wi];
           var spanMs = Math.max(1, wd.endMs - wd.startMs);
           var rawP = (lyricPos - wd.startMs) / spanMs;
-          var pct = rawP <= 0
-            ? 0
-            : (rawP >= 1
-              ? 100
-              : (IS_TV_WEBVIEW ? Math.min(100, Math.round(rawP * 25) * 4) : Math.round(rawP * 100)));
-          if (pct !== wd.lastP) {
-            wd.lastP = pct;
-            wd.el.style.setProperty("--p", pct + "%");
+          if (!IS_TV_WEBVIEW) {
+            var pct = rawP <= 0 ? 0 : (rawP >= 1 ? 100 : Math.round(rawP * 100));
+            if (pct !== wd.lastP) {
+              wd.lastP = pct;
+              wd.el.style.setProperty("--p", pct + "%");
+            }
           }
           var nextState = rawP >= 1 ? 2 : (rawP > 0 ? 1 : 0);
           if (nextState !== wd.state) {
