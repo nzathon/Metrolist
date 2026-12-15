@@ -343,6 +343,13 @@ internal object CastWebLyricsReceiverHtml {
     line-height: 1.24;
     letter-spacing: -0.02em;
     color: rgba(255, 255, 255, 0.36);
+    word-break: normal;
+    overflow-wrap: break-word;
+    text-wrap: balance;
+  }
+  .word-group {
+    display: inline;
+    white-space: nowrap;
   }
   .lyric-line.active .line-main.plain-line {
     color: #ffffff;
@@ -373,6 +380,9 @@ internal object CastWebLyricsReceiverHtml {
     font-weight: 500;
     line-height: 1.3;
     color: rgba(255, 255, 255, 0.52);
+    word-break: normal;
+    overflow-wrap: break-word;
+    text-wrap: balance;
   }
   .lyric-line.active .sub {
     color: rgba(255, 255, 255, 0.78);
@@ -602,11 +612,11 @@ internal object CastWebLyricsReceiverHtml {
     transform: translate3d(-50%, 0, 0);
   }
 
-  /* Up Next preview pill (top-right during final seconds) */
+  /* Up Next preview pill (bottom-right so it never overlaps top-right progress bar) */
   .up-next-pill {
     position: fixed;
-    top: 24px;
     right: 26px;
+    bottom: 24px;
     z-index: 22;
     max-width: min(44vw, 420px);
     display: flex;
@@ -619,7 +629,7 @@ internal object CastWebLyricsReceiverHtml {
     backdrop-filter: blur(18px);
     box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
     opacity: 0;
-    transform: translate3d(0, -10px, 0);
+    transform: translate3d(0, 10px, 0);
     pointer-events: none;
     transition: opacity 0.28s ease, transform 0.28s var(--ease);
   }
@@ -968,7 +978,7 @@ internal object CastWebLyricsReceiverHtml {
 
   var VALID_THEMES = { split: true, full_lyrics: true, minimal: true, vinyl: true };
 
-  var FONT_SCALE_FACTORS = { small: 0.84, normal: 1, large: 1.22 };
+  var FONT_SCALE_FACTORS = { small: 0.84, normal: 1, large: 1.22, extra_large: 1.46 };
 
   var state = {
     gen: -1,
@@ -1223,14 +1233,36 @@ internal object CastWebLyricsReceiverHtml {
 
       var wordsForLine = [];
       if (hasWords) {
+        var cjkRe = /[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/;
+        var currentGroup = null;
+        var currentGroupChars = 0;
         for (var w = 0; w < line.words.length; w++) {
           var wordObj = line.words[w];
+          var wordText = wordObj.text || "";
+          var isCjk = cjkRe.test(wordText);
+          if (isCjk) {
+            currentGroup = null;
+            currentGroupChars = 0;
+          }
           var span = document.createElement("span");
           span.className = "word";
-          span.textContent = wordObj.text;
-          main.appendChild(span);
+          span.textContent = wordText;
+          if (isCjk) {
+            main.appendChild(span);
+          } else {
+            if (!currentGroup || currentGroupChars >= 28) {
+              currentGroup = document.createElement("span");
+              currentGroup.className = "word-group";
+              currentGroupChars = 0;
+              main.appendChild(currentGroup);
+            }
+            currentGroup.appendChild(span);
+            currentGroupChars += wordText.length;
+          }
           if (wordObj.hasTrailingSpace && w < line.words.length - 1) {
             main.appendChild(document.createTextNode(" "));
+            currentGroup = null;
+            currentGroupChars = 0;
           }
           wordsForLine.push({
             el: span,

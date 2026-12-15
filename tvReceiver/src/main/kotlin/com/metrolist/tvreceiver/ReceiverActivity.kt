@@ -30,6 +30,9 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
 import java.util.concurrent.atomic.AtomicLong
 
 class ReceiverActivity : Activity() {
@@ -69,7 +72,7 @@ class ReceiverActivity : Activity() {
                 if (closeEpoch < activeEpoch) {
                     return
                 }
-                closeActivityCleanly()
+                closeActivityCleanly(notifyPhone = false)
             }
         }
 
@@ -77,7 +80,7 @@ class ReceiverActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             OnBackInvokedCallback {
                 markSessionClosed(activeEpoch)
-                closeActivityCleanly()
+                closeActivityCleanly(notifyPhone = true)
             }
         } else {
             null
@@ -144,6 +147,14 @@ class ReceiverActivity : Activity() {
         webView?.resumeTimers()
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (!isClosing && !isFinishing && !isChangingConfigurations && currentUrl != null) {
+            markSessionClosed(activeEpoch)
+            closeActivityCleanly(notifyPhone = true)
+        }
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
@@ -154,7 +165,7 @@ class ReceiverActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_BACK) {
             markSessionClosed(activeEpoch)
-            closeActivityCleanly()
+            closeActivityCleanly(notifyPhone = true)
             return true
         }
         return super.dispatchKeyEvent(event)
@@ -346,7 +357,7 @@ class ReceiverActivity : Activity() {
             val closeEpoch = intent.getLongExtra(EXTRA_EPOCH, Long.MAX_VALUE)
             if (closeEpoch >= activeEpoch) {
                 markSessionClosed(closeEpoch)
-                closeActivityCleanly()
+                closeActivityCleanly(notifyPhone = false)
             }
             return
         }
@@ -382,12 +393,16 @@ class ReceiverActivity : Activity() {
         }
     }
 
-    private fun closeActivityCleanly() {
+    private fun closeActivityCleanly(notifyPhone: Boolean) {
         if (isClosing) return
         isClosing = true
+        val disconnectTarget = currentUrl
         currentUrl = null
         mainHandler.removeCallbacks(retryRunnable)
         hideStatus()
+        if (notifyPhone && disconnectTarget != null && isValidHttpUrl(disconnectTarget)) {
+            notifyPhoneDisconnect(disconnectTarget)
+        }
         webView?.let { view ->
             runCatching {
                 view.stopLoading()
@@ -395,6 +410,26 @@ class ReceiverActivity : Activity() {
             }
         }
         finish()
+    }
+
+    private fun notifyPhoneDisconnect(baseUrl: String) {
+        Thread {
+            runCatching {
+                val parsed = URI(baseUrl)
+                val target = URI(parsed.scheme, parsed.userInfo, parsed.host, parsed.port, "/disconnect", null, null)
+                val conn = URL(target.toString()).openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 1_200
+                conn.readTimeout = 1_200
+                conn.setFixedLengthStreamingMode(0)
+                conn.doOutput = false
+                conn.responseCode
+                conn.disconnect()
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun applyImmersiveMode() {

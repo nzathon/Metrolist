@@ -48,6 +48,7 @@ enum class CastWebLyricsFontScale(
     SMALL("small"),
     NORMAL("normal"),
     LARGE("large"),
+    EXTRA_LARGE("extra_large"),
     ;
 
     companion object {
@@ -63,6 +64,7 @@ enum class CastRemoteActionType {
     PREVIOUS,
     SEEK_TO,
     SEEK_BY,
+    DISCONNECT,
 }
 
 data class CastRemoteAction(

@@ -183,6 +183,7 @@ internal class CastProxyServer(
     private val _remoteActions = MutableSharedFlow<CastRemoteAction>(extraBufferCapacity = 32)
     val remoteActions: SharedFlow<CastRemoteAction> = _remoteActions.asSharedFlow()
     @Volatile private var lastWebReportAtMs = 0L
+    @Volatile private var lastWebActivityAtMs = 0L
     @Volatile private var lastWebReport: WebReceiverReport? = null
 
     @Volatile private var currentStream = Stream(media)
@@ -391,6 +392,11 @@ internal class CastProxyServer(
         return if (last <= 0L) Long.MAX_VALUE else (System.currentTimeMillis() - last).coerceAtLeast(0L)
     }
 
+    fun lastWebActivityAgeMs(): Long {
+        val last = lastWebActivityAtMs
+        return if (last <= 0L) Long.MAX_VALUE else (System.currentTimeMillis() - last).coerceAtLeast(0L)
+    }
+
     fun stageMedia(media: CastMedia): String {
         val stream = Stream(media)
         streams[stream.token] = stream
@@ -452,6 +458,16 @@ internal class CastProxyServer(
                             "Content-Length: 0\r\n" +
                             "Connection: close\r\n\r\n"
                     ).toByteArray(Charsets.US_ASCII),
+                )
+                output.flush()
+                return
+            }
+            if ((method == "POST" || method == "GET") && path == "/disconnect") {
+                _remoteActions.tryEmit(CastRemoteAction(CastRemoteActionType.DISCONNECT, 0L))
+                val output = downstreamSink(it)
+                output.write(
+                    "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+                        .toByteArray(Charsets.US_ASCII),
                 )
                 output.flush()
                 return
@@ -801,7 +817,10 @@ internal class CastProxyServer(
             (method == "GET" || method == "HEAD") && subPath == "index.html" -> {
                 val params = parseQueryParams(query)
                 val isReadOnly = params["readonly"] == "1" || params["mode"] == "view"
-                if (!isReadOnly) _webReceiverAttached.value = true
+                if (!isReadOnly) {
+                    lastWebActivityAtMs = System.currentTimeMillis()
+                    _webReceiverAttached.value = true
+                }
                 val body = CastWebLyricsReceiverHtml.render(webReceiverToken).toByteArray(Charsets.UTF_8)
                 writeBytesResponse(socket, "text/html; charset=utf-8", body, sendBody = method == "GET")
             }
@@ -830,7 +849,10 @@ internal class CastProxyServer(
             (method == "GET" || method == "HEAD") && subPath == "state" -> {
                 val params = parseQueryParams(query)
                 val isReadOnly = params["readonly"] == "1" || params["mode"] == "view"
-                if (!isReadOnly) _webReceiverAttached.value = true
+                if (!isReadOnly) {
+                    lastWebActivityAtMs = System.currentTimeMillis()
+                    _webReceiverAttached.value = true
+                }
                 val clientGen = params["gen"]?.toLongOrNull()
                 val clientCmd = params["cmd"]?.toLongOrNull()
                 val clientTheme = params["theme"]?.toLongOrNull()
@@ -880,6 +902,7 @@ internal class CastProxyServer(
                 if (parsed != null) {
                     val now = System.currentTimeMillis()
                     lastWebReportAtMs = now
+                    lastWebActivityAtMs = now
                     val report =
                         WebReceiverReport(
                             mediaGeneration = parsed["mediaGeneration"]?.jsonPrimitive?.longOrNull ?: 0L,
@@ -919,6 +942,7 @@ internal class CastProxyServer(
                 val actionType = actionName?.let { runCatching { CastRemoteActionType.valueOf(it) }.getOrNull() }
                 if (actionType != null) {
                     val positionMs = parsed["positionMs"]?.jsonPrimitive?.longOrNull ?: 0L
+                    lastWebActivityAtMs = System.currentTimeMillis()
                     _remoteActions.tryEmit(CastRemoteAction(actionType, positionMs))
                 }
                 val output = downstreamSink(socket)

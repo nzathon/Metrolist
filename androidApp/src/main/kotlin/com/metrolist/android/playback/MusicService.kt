@@ -1163,6 +1163,8 @@ class MusicService :
                     CastRemoteActionType.SEEK_TO -> seekCastTo(action.positionMs)
                     CastRemoteActionType.SEEK_BY ->
                         seekCastTo((castManager.state.value.positionMs + action.positionMs).coerceAtLeast(0L))
+                    CastRemoteActionType.DISCONNECT ->
+                        mainHandler.post { disconnectCast() }
                 }
             }
         }

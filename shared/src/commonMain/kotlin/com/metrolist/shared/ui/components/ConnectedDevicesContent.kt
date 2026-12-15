@@ -84,6 +84,7 @@ import com.metrolist.shared.generated.resources.cast_web_lyrics_copied
 import com.metrolist.shared.generated.resources.cast_web_lyrics_copy_link
 import com.metrolist.shared.generated.resources.cast_web_lyrics_qr_hint
 import com.metrolist.shared.generated.resources.cast_web_lyrics_share_link
+import com.metrolist.shared.generated.resources.cast_web_lyrics_font_extra_large
 import com.metrolist.shared.generated.resources.cast_web_lyrics_font_large
 import com.metrolist.shared.generated.resources.cast_web_lyrics_font_normal
 import com.metrolist.shared.generated.resources.cast_web_lyrics_font_size
@@ -610,6 +611,7 @@ private fun WebLyricsCastControlsCard(
                                 CastWebLyricsFontScale.SMALL -> Res.string.cast_web_lyrics_font_small
                                 CastWebLyricsFontScale.NORMAL -> Res.string.cast_web_lyrics_font_normal
                                 CastWebLyricsFontScale.LARGE -> Res.string.cast_web_lyrics_font_large
+                                CastWebLyricsFontScale.EXTRA_LARGE -> Res.string.cast_web_lyrics_font_extra_large
                             },
                         )
                     ExpressiveFilterChip(

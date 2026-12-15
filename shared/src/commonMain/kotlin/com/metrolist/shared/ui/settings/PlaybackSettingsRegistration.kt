@@ -113,6 +113,7 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                         SettingsChoice(CastWebLyricsFontScale.SMALL.storageValue, stringResource(Res.string.cast_web_lyrics_font_small)),
                         SettingsChoice(CastWebLyricsFontScale.NORMAL.storageValue, stringResource(Res.string.cast_web_lyrics_font_normal)),
                         SettingsChoice(CastWebLyricsFontScale.LARGE.storageValue, stringResource(Res.string.cast_web_lyrics_font_large)),
+                        SettingsChoice(CastWebLyricsFontScale.EXTRA_LARGE.storageValue, stringResource(Res.string.cast_web_lyrics_font_extra_large)),
                     )
                 val selectedFontScale = settings.castWebLyricsFontScale
                 choice(

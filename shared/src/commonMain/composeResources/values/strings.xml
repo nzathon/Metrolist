@@ -5966,6 +5966,7 @@
     <string name="cast_web_lyrics_font_small">Small</string>
     <string name="cast_web_lyrics_font_normal">Normal</string>
     <string name="cast_web_lyrics_font_large">Large</string>
+    <string name="cast_web_lyrics_font_extra_large">Extra large</string>
     <string name="skip_video_tracks_in_queue">Skip video tracks in queue</string>
     <string name="skip_video_tracks_in_queue_desc">Automatically skip music videos during queue playback and autoplay; manual taps still play</string>
 </resources>

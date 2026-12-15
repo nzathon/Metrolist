@@ -179,6 +179,14 @@ internal class LocalWebCastSession(
                         }
                         continue
                     }
+                    if (proxy.lastWebActivityAgeMs() > RECEIVER_STALE_TIMEOUT_MS) {
+                        synchronized(stateLock) {
+                            if (!closed && _state.value.connected) {
+                                _state.value = CastSessionState(connected = false, mediaGeneration = mediaGeneration)
+                            }
+                        }
+                        break
+                    }
                     synchronized(stateLock) {
                         if (closed) return@synchronized
                         val current = _state.value
@@ -259,5 +267,6 @@ internal class LocalWebCastSession(
 
     private companion object {
         const val POSITION_INTERVAL_MS = 1_000L
+        const val RECEIVER_STALE_TIMEOUT_MS = 12_000L
     }
 }
